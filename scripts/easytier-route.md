@@ -19,7 +19,7 @@ sudo bash scripts/easytier-route.sh apply --gateway 192.168.3.1
 bash scripts/easytier-route.sh status
 ```
 
-在 `/etc/easytier.toml` 已有的 `[flags]` 段增加以下两项配置，然后用当前服务管理器
+在 `/etc/easytier.toml` 已有的 `[flags]` 段设置以下两项，然后用当前服务管理器
 重启 EasyTier，让 STUN 和 P2P 连接重新建立。脚本仅管理路由，不编辑密钥配置、
 不自动重启服务。
 
@@ -41,32 +41,33 @@ easytier-cli peer
 第一条应显示直连网关，节点公网地址也应来自预期出口。脚本不配置 IPv6；
 使用 IPv6 底层连接时，应另外配置对应的 IPv6 策略路由。
 
-两项缺一不可：
+`socket_mark = 109` 给底层 socket 设置标记，供脚本安装的 `ip rule` 匹配。
+EasyTier 2.7 默认启用 `bind_device`，TCP 连接可能同时从多个接口发起。即使匹配了
+fwmark 规则，内核查表时仍会跳过出口与 socket 绑定设备不同的路由。例如表 109 的
+默认路由走 `ens18`，绑定 `ens18` 的连接可以使用它，绑定 `tun2socks0` 的连接则会
+继续查找可用路由。设置 `bind_device = false` 可让内核按策略路由为这些连接选择出口。
 
-- `socket_mark` 让 EasyTier 的底层 socket 带上 fwmark，策略路由才有东西可匹配。
-- `bind_device` 必须显式设为 `false`。EasyTier 默认按**每个本地网卡各开一个 connector**，
-  并用 `SO_BINDTODEVICE` 把 socket 钉死在该网卡上；设备绑定优先于 `ip rule` 的 fwmark，
-  `socket_mark` 会因此完全失效。`tun2socks0` 这类 TUN 是本地用户态协议栈，`connect()`
-  立刻"成功"，总能在竞速中抢先，EasyTier 握手随后经 tun2socks 进代理超时，日志里表现为
-  无限 `handshake timeout`，只有删掉 TUN 的默认路由才连得上。设为 `false` 后只发一个
-  socket，出口完全由 fwmark 策略路由决定。
-
-同类问题的两条实证命令（设备绑定会绕开会话层策略路由，只看 `ip route get ... mark` 发现不了）：
+ubuntu-dev 上曾观察到经 `tun2socks0` 的 TCP 连接先建立，随后 EasyTier 握手反复报
+`handshake timeout`。排查时可先查看连接绑定的接口，再比较同一目的地址在两种条件下的选路。
+将下面的端口、地址和接口名替换为实际值。
 
 ```bash
-# socket 的真实出口看源地址：10.18.0.130%tun2socks0 表示误走代理，192.168.5.130%ens18 才正常
-ss -tanp | grep 11010
+# 本地地址后的 %tun2socks0 或 %ens18 表示该 TCP socket 绑定的接口
+ss -tnp '( dport = :11010 )'
 
-# 复现设备绑定的选路结果
-ip route get 112.74.74.121 oif tun2socks0 mark 109   # => dev tun2socks0 src 10.18.0.130
+# 第一条按标记查路由，第二条额外指定 socket 绑定的出口
+ip -4 route get 112.74.74.121 mark 109
+ip -4 route get 112.74.74.121 oif tun2socks0 mark 109
 ```
 
-无法修改 EasyTier 配置时，可用 nftables 兜底，让误入 TUN 的底层握手立刻失败：
+如果 EasyTier 已设置 `socket_mark = 109`，但必须保留设备绑定，可在同一网络命名空间
+用以下 nftables 规则拒绝经 `tun2socks0` 发出的、带该标记的 IPv4 TCP 流量。
+使用自定义标记时，将 `0x6d` 换为对应值。未打标的连接和 UDP 流量均不匹配这条规则。
 
 ```bash
 nft add table inet etguard
 nft 'add chain inet etguard out { type filter hook output priority -140; policy accept; }'
-nft add rule inet etguard out meta mark 0x6d oifname tun2socks0 meta l4proto tcp reject with tcp reset
+nft add rule inet etguard out meta nfproto ipv4 meta mark 0x6d oifname tun2socks0 meta l4proto tcp reject with tcp reset
 ```
 
 ## 参数、重复执行与撤销

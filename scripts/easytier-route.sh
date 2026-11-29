@@ -3,6 +3,10 @@
 set -euo pipefail
 export LC_ALL=C
 
+print_easytier_settings() {
+    printf 'Set these values in the existing EasyTier [flags] section:\nsocket_mark = %s\nbind_device = false\n' "$1"
+}
+
 usage() {
     cat <<'EOF'
 Usage:
@@ -24,9 +28,10 @@ Existing specific routes in main remain preferred over the dedicated default.
 Run in the same network namespace as easytier-core. IPv6 is not configured.
 Reserve the table, mark and priorities for this script. Run one invocation at a time.
 Runtime routes do not survive reboot; call apply from your network startup hook.
-Add socket_mark = 109 (or your --mark value) to EasyTier's existing [flags].
+When using --mark, set socket_mark to the same value in EasyTier.
 This script does not edit EasyTier configuration or restart its service.
 EOF
+    print_easytier_settings 109
 }
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -86,7 +91,7 @@ routes=$(printf '%s\n' "$routes" | compact)
 rules=$(ip -4 -N -o rule show | compact)
 if [[ $action == status ]]; then
     printf 'IPv4 rules (numeric table IDs):\n%s\n\nTable %s:\n%s\n' "$rules" "$table" "${routes:-(empty)}"
-    printf '\nEasyTier [flags]: socket_mark = %s\n' "$mark"
+    print_easytier_settings "$mark"
     exit 0
 fi
 
@@ -159,7 +164,7 @@ if [[ $action == apply ]]; then
     while (( main_count > 1 )); do run ip -4 rule del "${main_args[@]}"; main_count=$((main_count - 1)); done
     while (( exit_count > 1 )); do run ip -4 rule del "${exit_args[@]}"; exit_count=$((exit_count - 1)); done
     printf 'Route setup%s: mark=%s table=%s gateway=%s dev=%s\n' "$(if (( dry_run )); then printf ' preview'; fi)" "$mark" "$table" "$gateway" "$dev"
-    printf 'Required EasyTier setting in existing [flags]: socket_mark = %s\n' "$mark"
+    print_easytier_settings "$mark"
 else
     # Stop selecting the table before removing its routes.
     while (( exit_count > 0 )); do run ip -4 rule del "${exit_args[@]}"; exit_count=$((exit_count - 1)); done
