@@ -50,6 +50,66 @@
           },
         },
         {
+          "id": "deepseek-v4.1-flash-duo",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 262144,
+          "input": ["text", "image"],
+          // 服务端 /v1/models: 思考开关是 chat_template_kwargs.enable_thinking;
+          // reasoning_effort 只在请求体顶层生效, 写进 chat_template_kwargs 会被忽略.
+          "compat": {
+            "thinkingFormat": "chat-template",
+            "chatTemplateKwargs": {
+              "enable_thinking": { "$var": "thinking.enabled" },
+            },
+          },
+          "thinkingLevelMap": {
+            "minimal": null,
+            "low": null,
+            "medium": null,
+            "high": "high",
+            "xhigh": null,
+            "max": "max",
+          },
+          // 顶层 reasoning_effort: 仅 high / max 送, off 不送 (服务端只接受
+          // low/high/xhigh/max 或 1-100 的整数).
+          "samplingParamsByThinkingLevel": {
+            "high": { "reasoning_effort": "high" },
+            "max": { "reasoning_effort": "max" },
+          },
+        },
+        {
+          // WARMIND 变体: 请求体与 deepseek-v4.1-flash-duo 一致, 仅多带
+          // core_parameters.steering_scale=1.0 开启转向 (服务端默认 0.0 即关闭).
+          "id": "deepseek-v4.1-flash-duo-warmind",
+          "name": "DeepSeek V4.1 Flash Duo (WARMIND)",
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 262144,
+          "input": ["text", "image"],
+          "compat": {
+            "thinkingFormat": "chat-template",
+            "chatTemplateKwargs": {
+              "enable_thinking": { "$var": "thinking.enabled" },
+            },
+          },
+          "thinkingLevelMap": {
+            "minimal": null,
+            "low": null,
+            "medium": null,
+            "high": "high",
+            "xhigh": null,
+            "max": "max",
+          },
+          "samplingParamsByThinkingLevel": {
+            "high": { "reasoning_effort": "high" },
+            "max": { "reasoning_effort": "max" },
+          },
+          "samplingParams": {
+            "core_parameters": { "steering_scale": 1.0 },
+          },
+        },
+        {
           "id": "glm-5.3-flash",
           "reasoning": true,
           "contextWindow": 524288,
