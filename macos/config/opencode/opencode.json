@@ -119,6 +119,105 @@
         },
       }
     },
+    // flare 后端 (vLLM fork, /v1/models 里有 flare 字段): 目前只服务 duo 一个模型
+    "flare": {
+      "name": "flare (local)",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://10.74.121.244:8000/v1"
+      },
+      "models": {
+        "deepseek-v4.1-flash-duo": {
+          "id": "deepseek-v4.1-flash-duo",
+          // 服务端 /v1/models: 思考开关是 chat_template_kwargs.enable_thinking;
+          // reasoning_effort 只在请求体顶层生效 (放进 chat_template_kwargs 会被忽略),
+          // 取值只接受 low / high / xhigh / max 或 1-100 的整数, 其它值会 400。
+          // 采样参数按模型卡 deepseek-ai/DeepSeek-V4.1-Flash-1017:
+          // temperature=1.0, top_p=1.0 (服务端 /v1/models 的 sampling_defaults 也一致)。
+          "reasoning": true,
+          "temperature": true,
+          "modalities": {
+            "input": ["text", "image"],
+            "output": ["text"],
+          },
+          "options": {
+            "temperature": 1.0,
+            "top_p": 1.0,
+          },
+          "variants": {
+            "low": {
+              "chat_template_kwargs": { "enable_thinking": true },
+              "reasoning_effort": "low"
+            },
+            "medium": { "disabled": true },
+            "high": {
+              "chat_template_kwargs": { "enable_thinking": true },
+              "reasoning_effort": "high"
+            },
+            "xhigh": {
+              "chat_template_kwargs": { "enable_thinking": true },
+              "reasoning_effort": "xhigh"
+            },
+            "max": {
+              "chat_template_kwargs": { "enable_thinking": true },
+              "reasoning_effort": "max"
+            },
+            "nothink": {
+              "chat_template_kwargs": { "enable_thinking": false }
+            },
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 262144,
+          }
+        },
+        "deepseek-v4.1-flash-duo-warmind": {
+          "id": "deepseek-v4.1-flash-duo-warmind",
+          "name": "DeepSeek V4.1 Flash Duo (WARMIND)",
+          // WARMIND: 与上面完全一致, 只是每个请求多带 core_parameters.steering_scale=1.0
+          // (服务端 /v1/models 里该参数默认 0.0, 即关闭转向)。
+          "reasoning": true,
+          "temperature": true,
+          "modalities": {
+            "input": ["text", "image"],
+            "output": ["text"],
+          },
+          "options": {
+            "temperature": 1.0,
+            "top_p": 1.0,
+            "core_parameters": {
+              "steering_scale": 1.0,
+            },
+          },
+          "variants": {
+            "low": {
+              "chat_template_kwargs": { "enable_thinking": true },
+              "reasoning_effort": "low"
+            },
+            "medium": { "disabled": true },
+            "high": {
+              "chat_template_kwargs": { "enable_thinking": true },
+              "reasoning_effort": "high"
+            },
+            "xhigh": {
+              "chat_template_kwargs": { "enable_thinking": true },
+              "reasoning_effort": "xhigh"
+            },
+            "max": {
+              "chat_template_kwargs": { "enable_thinking": true },
+              "reasoning_effort": "max"
+            },
+            "nothink": {
+              "chat_template_kwargs": { "enable_thinking": false }
+            },
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 262144,
+          }
+        },
+      }
+    },
     "vllm": {
       "name": "vllm (local)",
       "npm": "@ai-sdk/openai-compatible",
