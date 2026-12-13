@@ -34,8 +34,11 @@
 #
 # Please refer to gtags.conf(5) for details.
 #
+# default: 内置 parser(C/C++/Java/PHP, 定义+引用) + universal-ctags(其它语言, 定义)
+# 原来的 ':tc=native:tc=pygments:' 在 global 6.6.12 + python 3.12 下, pygments
+# parser 只产出引用不产出定义(global -x 查不到 python 函数), 故改掉。
 default:\
-	:tc=native:tc=pygments:
+	:tc=builtin-parser:tc=universal-ctags:tc=htags:
 native:\
 	:tc=gtags:tc=htags:
 user:\

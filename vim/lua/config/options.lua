@@ -134,7 +134,8 @@ vim.g.asyncrun_open = 5 -- asyncrun 自动打开 quickfix
 -- table-mode 兼容 markdown 表格格式
 vim.g.table_mode_corner = '|'
 
--- gutentags
+-- gutentags: 增量更新 gtags 数据库/cscope (依赖 gtags.files 识别项目)
+-- 全量冷启动用 :ProjIndex, 见 config/commands.lua
 vim.g.gutentags_define_advanced_commands = 1
 vim.g.gutentags_file_list_command = 'cat gtags.files'
 vim.g.gutentags_ctags_tagfile = 'gutags'

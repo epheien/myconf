@@ -92,7 +92,9 @@ local function core_plugins()
 
     {
       'epheien/vim-gutentags',
-      enabled = false, -- 梭哈 GNU global, 尽可能不再需要 ctags 了
+      -- 增量更新索引: ctags -> gutags, gtags -> GTAGS (gtags.files 作为项目标识和文件列表)
+      -- 全量冷启动用 :ProjIndex, 查询用 cscope_maps.nvim (:Cstag / :Cs)
+      enabled = true,
       event = { 'BufReadPre' },
       dependencies = { 'dhananjaylatkar/cscope_maps.nvim' },
     },

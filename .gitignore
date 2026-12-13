@@ -7,3 +7,10 @@ vimp.vim
 GPATH
 GRTAGS
 GTAGS
+gtags.files
+gutags
+gutags.files
+gutags.temp
+cscope.out
+cscope.in.out
+cscope.po.out

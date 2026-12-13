@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# projindex - 冷启动一键建库: gutags(ctags) + GTAGS/GRTAGS/GPATH + gtags.files
+#             之后的增量更新交给 vim-gutentags, 查询用 cscope_maps.nvim
+#
+#   projindex [DIR]            git 仓库里 -> 只索引被 git 跟踪的文件
+#                              否则      -> 索引 DIR 下全部文件
+#   -a, --all                  忽略 git，直接遍历目录
+#   -u, --untracked            额外包含 git 未跟踪(未被 ignore)的文件
+#   -x, --exclude REGEX        排除路径(可重复, grep -E 语法)
+#   -C DIR                     在 DIR 里工作
+set -euo pipefail
+
+mode=auto; untracked=0; target=$PWD; excl_re=
+
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; }
+
+while (($#)); do
+  case $1 in
+    -a|--all)       mode=all ;;
+    -u|--untracked) untracked=1 ;;
+    -x|--exclude)   e=${2:?-x needs a pattern}; shift
+                    if [ -z "$excl_re" ]; then excl_re=$e; else excl_re="$excl_re|$e"; fi ;;
+    -C)             target=${2:?-C needs a dir}; shift ;;
+    -h|--help)      usage; exit 0 ;;
+    -*)             echo "projindex: unknown option $1" >&2; exit 2 ;;
+    *)              target=$1 ;;
+  esac
+  shift
+done
+
+[ -d "$target" ] || { echo "projindex: no such directory: $target" >&2; exit 1; }
+cd "$target"
+
+in_git=0
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then in_git=1; fi
+if [ "$mode" = auto ]; then
+  if [ "$in_git" = 1 ]; then mode=vcs; else mode=all; fi
+fi
+if [ "$mode" = vcs ] && [ "$in_git" = 0 ]; then
+  echo "projindex: not inside a git work tree -> indexing everything" >&2
+  mode=all
+fi
+if [ "$mode" = vcs ]; then cd "$(git rev-parse --show-toplevel)"; fi
+root=$PWD
+
+for bin in ctags gtags global; do
+  command -v "$bin" >/dev/null || { echo "projindex: $bin not found" >&2; exit 1; }
+done
+if ! ctags --version 2>/dev/null | grep -q 'Universal Ctags'; then
+  echo "projindex: warning: ctags is not Universal Ctags, some flags will be ignored" >&2
+fi
+
+tmpdir=$(mktemp -d); trap 'rm -rf "$tmpdir"' EXIT
+list=$tmpdir/files
+
+# 丢掉不存在的路径(git index 里已删除的文件、submodule 目录)和索引产物自身
+sane() {
+  while IFS= read -r f; do
+    case $f in ''|tags|GTAGS|GRTAGS|GPATH|gtags.files|gutags|cscope.out|cscope.in.out|cscope.po.out) continue ;; esac
+    if [ -f "$f" ]; then printf '%s\n' "$f"; fi
+  done
+}
+
+if [ "$mode" = vcs ]; then
+  if [ "$untracked" = 1 ]; then
+    git -c core.quotepath=false ls-files -c -o --exclude-standard
+  else
+    git -c core.quotepath=false ls-files -c
+  fi | sane > "$list"
+else
+  find . -type f \
+      -not -path '*/.git/*' -not -path '*/.hg/*' -not -path '*/.svn/*' \
+    | sed 's|^\./||' | sane > "$list"
+fi
+
+if [ -n "$excl_re" ]; then
+  grep -Ev "$excl_re" "$list" > "$list.tmp" || true
+  mv "$list.tmp" "$list"
+fi
+
+n=$(wc -l < "$list" | tr -d '[:space:]')
+if [ "$n" -eq 0 ]; then echo "projindex: nothing to index in $root" >&2; exit 1; fi
+
+if [ -d GTAGS ]; then
+  echo "projindex: 'GTAGS' is a directory here (on case-insensitive FS a 'gtags' dir clashes)" >&2
+  exit 1
+fi
+
+cp "$list" gtags.files
+echo "→ $mode  $root  ($n files)"
+
+echo "[1/2] ctags -> gutags"
+# 参数与 vim-gutentags 的 update_tags 保持一致, 否则首次打开时 gutentags
+# 会用自己的参数重建一遍, 内容发生变化
+ctags --fields=+niazS \
+      --extra=+q \
+      -L gtags.files \
+      -f gutags
+
+echo "[2/2] gtags"
+gtags -f gtags.files
+
+# 自检: 挑一个 .py 文件里的符号，看 gtags 库里查不查得到。
+# 查不到通常只有一个原因: ~/.globalrc 的 default 没接 universal-ctags
+first_py=$(grep -m1 '\.py$' gtags.files || true)
+py_sym=
+if [ -n "$first_py" ]; then
+  py_sym=$(awk -F'\t' -v f="$first_py" '$2==f && $1 !~ /^!/ {print $1; exit}' gutags || true)
+fi
+if [ -n "$py_sym" ] && ! global -x "$py_sym" 2>/dev/null | grep -q .; then
+  echo "projindex: warning: gtags cannot parse $first_py -- fix ~/.globalrc:" >&2
+  echo "projindex:   default:\\" >&2
+  echo "projindex:       :tc=builtin-parser:tc=universal-ctags:tc=htags:" >&2
+fi
+
+t=$(grep -vc '^!_TAG' gutags || true)
+echo "✓ gutags=$t  db=$(ls GTAGS GRTAGS GPATH 2>/dev/null | tr '\n' ' ')"
