@@ -50,13 +50,31 @@ if ! ctags --version 2>/dev/null | grep -q 'Universal Ctags'; then
   echo "projindex: warning: ctags is not Universal Ctags, some flags will be ignored" >&2
 fi
 
-tmpdir=$(mktemp -d); trap 'rm -rf "$tmpdir"' EXIT
+tmpdir=$(mktemp -d)
+lock=
+cleanup() { rm -rf "$tmpdir"; if [ -n "$lock" ]; then rm -f "$lock"; fi; }
+trap cleanup EXIT
 list=$tmpdir/files
+
+# 与 vim-gutentags 共用 gutags.lock(它跑 update_tags.sh 时也写这个文件),
+# 避免它 mv gutags.temp 的同时我们在写 gutags / GTAGS
+lockfile=gutags.lock
+if [ -e "$lockfile" ]; then
+  pid=$(cat "$lockfile" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    echo "projindex: another indexer is running (pid $pid), retry later" >&2
+    exit 1
+  fi
+  echo "projindex: removing stale $lockfile" >&2
+  rm -f "$lockfile"
+fi
+echo $$ > "$lockfile"
+lock=$lockfile
 
 # 丢掉不存在的路径(git index 里已删除的文件、submodule 目录)和索引产物自身
 sane() {
   while IFS= read -r f; do
-    case $f in ''|tags|GTAGS|GRTAGS|GPATH|gtags.files|gutags|cscope.out|cscope.in.out|cscope.po.out) continue ;; esac
+    case $f in ''|tags|GTAGS|GRTAGS|GPATH|gtags.files|gutags|gutags.files|gutags.lock|gutags.temp|cscope.out|cscope.in.out|cscope.po.out) continue ;; esac
     if [ -f "$f" ]; then printf '%s\n' "$f"; fi
   done
 }

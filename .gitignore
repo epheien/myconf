@@ -11,6 +11,8 @@ gtags.files
 gutags
 gutags.files
 gutags.temp
+gutags.lock
+gutags.log
 cscope.out
 cscope.in.out
 cscope.po.out

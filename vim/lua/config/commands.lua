@@ -159,20 +159,34 @@ vim.api.nvim_create_user_command(
 -- 依赖脚本 config/bin/projindex (随 dotfiles 版本管理, 不入 PATH)
 vim.api.nvim_create_user_command('ProjIndex', function(args)
   local exe = vim.fs.joinpath(vim.fn.stdpath('config'), 'bin', 'projindex')
+  if vim.fn.executable(exe) ~= 1 then
+    vim.notify('[projindex] 不可执行: ' .. exe, vim.log.levels.ERROR)
+    return
+  end
+  local root = vim.fn.getcwd()
   local cmd = { exe }
   vim.list_extend(cmd, vim.split(args.args, '%s+', { trimempty = true }))
-  vim.notify('[projindex] ' .. vim.fn.getcwd(), vim.log.levels.INFO)
-  vim.system(cmd, { cwd = vim.fn.getcwd(), text = true }, function(res)
+  vim.notify('[projindex] ' .. root, vim.log.levels.INFO)
+  vim.system(cmd, { cwd = root, text = true }, function(res)
     vim.schedule(function()
       if res.code ~= 0 then
-        vim.notify('[projindex] failed: ' .. (res.stderr or ''), vim.log.levels.ERROR)
+        local err = vim.trim(res.stderr or '')
+        -- vim.notify 被覆盖成 print(), 多行 stderr 会触发 hit-enter, 只取最后一行
+        vim.notify('[projindex] failed: ' .. (err:match('([^\n]+)$') or 'unknown error'), vim.log.levels.ERROR)
         return
       end
       -- gutentags 还没在本项目启动过时不会 setlocal tags, 这里先手动挂上
       -- 否则 :Telescope tags / :Leaderf bufTag 看不到刚生成的 gutags
-      local tagfile = vim.fs.find('gutags', { upward = true, path = vim.fn.getcwd(), type = 'file' })[1]
-      if tagfile and not vim.tbl_contains(vim.opt.tags:get(), tagfile) then
-        vim.opt.tags:append(tagfile)
+      local tagfile = vim.fs.find('gutags', { upward = true, path = root, type = 'file' })[1]
+      if not tagfile then
+        vim.notify('[projindex] done, 但没找到 gutags', vim.log.levels.WARN)
+        return
+      end
+      -- tags 里的空格/逗号是分隔符, 反斜杠自身也要转义, 否则整条 tags 解析失败
+      local escaped = vim.fn.escape(tagfile, ' ,\\')
+      -- 用 global 的原始字符串判重: opt_global.tags:get() 会按逗号切开转义过的路径
+      if not vim.go.tags:find(escaped, 1, true) then
+        vim.opt_global.tags:append(escaped)
       end
       vim.notify('[projindex] done', vim.log.levels.INFO)
     end)
