@@ -93,12 +93,13 @@ echo "[1/2] ctags -> gutags"
 # 参数与 vim-gutentags 的 update_tags 保持一致, 否则首次打开时 gutentags
 # 会用自己的参数重建一遍, 内容发生变化
 ctags --fields=+niazS \
-      --extra=+q \
+      --extras=+q \
       -L gtags.files \
       -f gutags
 
 echo "[2/2] gtags"
-gtags -f gtags.files
+# global 自带的 pygments_parser.py 在 python 3.12 下会吐 SyntaxWarning, 静音掉
+PYTHONWARNINGS=ignore gtags -f gtags.files
 
 # 自检: 挑一个 .py 文件里的符号，看 gtags 库里查不查得到。
 # 查不到通常只有一个原因: ~/.globalrc 的 default 没接 universal-ctags

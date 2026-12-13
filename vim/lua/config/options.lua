@@ -136,6 +136,8 @@ vim.g.table_mode_corner = '|'
 
 -- gutentags: 增量更新 gtags 数据库/cscope (依赖 gtags.files 识别项目)
 -- 全量冷启动用 :ProjIndex, 见 config/commands.lua
+-- global 自带的 pygments_parser.py 在 python 3.12 下会吐 SyntaxWarning, 子进程继承此变量静音
+vim.env.PYTHONWARNINGS = 'ignore'
 vim.g.gutentags_define_advanced_commands = 1
 vim.g.gutentags_file_list_command = 'cat gtags.files'
 vim.g.gutentags_ctags_tagfile = 'gutags'

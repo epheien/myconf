@@ -34,10 +34,19 @@
 #
 # Please refer to gtags.conf(5) for details.
 #
-# default: 内置 parser(C/C++/Java/PHP, 定义+引用) + universal-ctags(其它语言, 定义)
-# 原来的 ':tc=native:tc=pygments:' 在 global 6.6.12 + python 3.12 下, pygments
-# parser 只产出引用不产出定义(global -x 查不到 python 函数), 故改掉。
+# default: 内置 parser(C/C++/Java/PHP/asm/yacc, 定义+引用) + pygments(其它语言)
+#  - pygments 记录内部再用 universal-ctags 取定义、pygments 取引用, 所以
+#    "其它语言" 的定义来自 ctags, 引用来自 pygments 的 token 级扫描(已排除注释/字符串)。
+#  - pygments 段必须写 :ctagscom=ctags: 。留空时插件里 load_ctags_path() 会把
+#    空字节串当非空, Popen('') 抛异常被 fallback 吃掉 —— 结果只剩引用、没有定义。
+#  - 不能在这个 label 里再挂 universal-ctags 记录: 合并后的 langmap(含小写内置语言名)
+#    会被原样传给 ctags, ctags 报 unknown language 后退出, gtags 等待管道死锁。
+#  - 只要定义、不要引用时用 GTAGSLABEL=defs-only。
+#  - 上游 universal-ctags 段的 langmap 生成自旧版 ctags, 没有 TypeScript,
+#    已在下方补 :langmap=TypeScript:... 与 :gtags_parser=TypeScript:...
 default:\
+	:tc=builtin-parser:tc=pygments-parser:tc=htags:
+defs-only|内置 parser + universal-ctags, 只建定义(无 pygments 引用):\
 	:tc=builtin-parser:tc=universal-ctags:tc=htags:
 native:\
 	:tc=gtags:tc=htags:
@@ -258,6 +267,7 @@ universal-ctags|setting to use Universal Ctags plug-in parser:\
 	:langmap=SQL\:.sql:\
 	:langmap=SystemdUnit\:.unit.service.socket.device.mount.automount.swap.target.path.timer.snapshot.scope.slice.time:\
 	:langmap=Tcl\:.tcl.tk.wish.exp:\
+	:langmap=TypeScript\:.ts.tsx.mts.cts:\
 	:langmap=Tex\:.tex:\
 	:langmap=TTCN\:.ttcn.ttcn3:\
 	:langmap=Vera\:.vr.vri.vrh:\
@@ -349,6 +359,7 @@ universal-ctags|setting to use Universal Ctags plug-in parser:\
 	:gtags_parser=SQL\:$ctagslib:\
 	:gtags_parser=SystemdUnit\:$ctagslib:\
 	:gtags_parser=Tcl\:$ctagslib:\
+	:gtags_parser=TypeScript\:$ctagslib:\
 	:gtags_parser=Tex\:$ctagslib:\
 	:gtags_parser=TTCN\:$ctagslib:\
 	:gtags_parser=Vera\:$ctagslib:\
@@ -372,7 +383,7 @@ universal-ctags|setting to use Universal Ctags plug-in parser:\
 #
 pygments-parser|Pygments plug-in parser:\
 	:tc=common:\
-	:ctagscom=:\
+	:ctagscom=ctags:\
 	:pygmentslib=$libdir/gtags/pygments-parser.la:\
 	:langmap=ABAP\:.abap:\
 	:langmap=ANTLR\:.G.g:\
@@ -513,7 +524,7 @@ pygments-parser|Pygments plug-in parser:\
 	:langmap=TeX\:.tex.aux.toc:\
 	:langmap=Tea\:.tea:\
 	:langmap=Treetop\:.treetop.tt:\
-	:langmap=TypeScript\:.ts:\
+	:langmap=TypeScript\:.ts.tsx.mts.cts:\
 	:langmap=UrbiScript\:.u:\
 	:langmap=VB.net\:.vb.bas:\
 	:langmap=VGL\:.rpf:\
