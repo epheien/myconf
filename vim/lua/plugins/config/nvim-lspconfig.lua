@@ -139,9 +139,13 @@ local lsp_setup = function(event)
   vim.api.nvim_exec_autocmds(event.event, { buffer = event.buf, modeline = false })
 end
 
+-- 渲染开关: 关掉 signs / underline, 只保留 virtual_text
 vim.diagnostic.config({ signs = false })
 vim.diagnostic.config({ underline = false })
 vim.diagnostic.config({ virtual_text = true })
+-- 默认关闭诊断 (不再收集/渲染), 需要时用 LSP 菜单的 Diagnostic Toggle 或
+-- <cmd>lua vim.diagnostic.enable(true)<cr> 打开; 打开后按上面的 config 渲染
+vim.diagnostic.enable(false)
 vim.api.nvim_create_autocmd('LspAttach', {
   callback = function(args)
     local client = vim.lsp.get_client_by_id(args.data.client_id)
