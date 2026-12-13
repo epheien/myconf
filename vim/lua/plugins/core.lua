@@ -92,6 +92,7 @@ local function core_plugins()
 
     {
       'epheien/vim-gutentags',
+      enabled = false, -- 梭哈 GNU global, 尽可能不再需要 ctags 了
       event = { 'BufReadPre' },
       dependencies = { 'dhananjaylatkar/cscope_maps.nvim' },
     },
