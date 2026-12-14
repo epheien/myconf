@@ -3,6 +3,42 @@ if vim.fn.empty(vim.api.nvim_win_get_config(0).relative) ~= 1 then
   vim.keymap.set('n', 'q', '<C-w>q', { buffer = true })
 end
 
+vim.api.nvim_buf_create_user_command(0, 'FloatPreview', function()
+  local path = vim.api.nvim_buf_get_name(0)
+  if vim.fn.filereadable(path) == 0 then
+    vim.notify('请先保存 Markdown 文件', vim.log.levels.WARN)
+    return
+  end
+  if vim.fn.executable('leaf') == 0 then
+    vim.notify('找不到 leaf 命令', vim.log.levels.ERROR)
+    return
+  end
+
+  local scale = vim.g.lazygit_floating_window_scaling_factor or 0.9
+  local width = math.ceil(vim.o.columns * scale)
+  local height = math.ceil(vim.o.lines * scale) - 1
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = 'wipe'
+  vim.api.nvim_open_win(buf, true, {
+    relative = 'editor',
+    style = 'minimal',
+    border = 'none',
+    width = width,
+    height = height,
+    row = math.floor((vim.o.lines - height) / 2),
+    col = math.floor((vim.o.columns - width) / 2),
+  })
+  vim.fn.jobstart({ 'leaf', path }, {
+    term = true,
+    on_exit = vim.schedule_wrap(function(_, code)
+      if code == 0 and vim.api.nvim_buf_is_valid(buf) then
+        vim.api.nvim_buf_delete(buf, { force = true })
+      end
+    end),
+  })
+  vim.cmd.startinsert()
+end, { desc = 'Preview Markdown in a floating Leaf terminal' })
+
 vim.keymap.set('n', 'gx', function()
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
   vim.treesitter.get_parser(0, 'markdown'):parse({ row, row + 1 })
@@ -81,4 +117,5 @@ vim.keymap.set('n', 'gx', function()
     end
   end
 end, { buffer = true, silent = true, desc = 'Open Markdown link under cursor' })
-vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '') .. '|silent! nunmap <buffer> gx'
+vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')
+  .. '|silent! nunmap <buffer> gx|silent! delcommand -buffer FloatPreview'
