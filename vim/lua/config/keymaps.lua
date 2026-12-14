@@ -479,39 +479,61 @@ local function is_sidekick_fullscreen(bufnr)
   return false
 end
 
-map('n', '<ScrollWheelUp>', function()
-  local pos = vim.fn.getmousepos()
-  local winid = pos.winid
-  local bufnr = vim.api.nvim_win_get_buf(winid)
-  if vim.g.loaded_opencode_plugin and winid == require('opencode.config').provider.winid then
-    require('opencode').command('session.half.page.up')
-  elseif
-    vim.api.nvim_get_option_value('filetype', { buf = bufnr }) == 'sidekick_terminal'
-    and is_sidekick_fullscreen(bufnr)
-  then
-    vim.api.nvim_chan_send(vim.bo[bufnr].channel, ('\27[<64;%d;%dM'):format(pos.wincol, pos.winrow))
-  else
-    return '<ScrollWheelUp>'
+local function is_leaf_terminal(bufnr)
+  if vim.bo[bufnr].buftype ~= 'terminal' then
+    return false
   end
-  return ''
-end, { expr = true, remap = false })
+  local title = vim.b[bufnr].term_title or ''
+  if not vim.startswith(title, 'leaf: ') then
+    return false
+  end
+  -- 退出 Leaf 后 shell 可能保留标题，再检查终端最后一行的 Leaf 状态栏。
+  local status = vim.api.nvim_buf_get_lines(bufnr, -2, -1, false)[1] or ''
+  return vim.startswith(status, ' leaf ') and not status:find(' Mouse capture disabled ', 1, true)
+end
 
-map('n', '<ScrollWheelDown>', function()
-  local pos = vim.fn.getmousepos()
-  local winid = pos.winid
-  local bufnr = vim.api.nvim_win_get_buf(winid)
-  if vim.g.loaded_opencode_plugin and winid == require('opencode.config').provider.winid then
-    require('opencode').command('session.half.page.down')
-  elseif
-    vim.api.nvim_get_option_value('filetype', { buf = bufnr }) == 'sidekick_terminal'
-    and is_sidekick_fullscreen(bufnr)
-  then
-    vim.api.nvim_chan_send(vim.bo[bufnr].channel, ('\27[<65;%d;%dM'):format(pos.wincol, pos.winrow))
-  else
-    return '<ScrollWheelDown>'
-  end
-  return ''
-end, { expr = true, remap = false })
+local function map_wheel(key, button, opencode_command)
+  map({ 'n', 'i', 'x', 't' }, key, function()
+    local pos = vim.fn.getmousepos()
+    local winid = pos.winid
+    if winid == 0 then
+      return key
+    end
+    local bufnr = vim.api.nvim_win_get_buf(winid)
+    local normal = vim.fn.mode() == 'n'
+    if
+      normal
+      and vim.g.loaded_opencode_plugin
+      and winid == require('opencode.config').provider.winid
+    then
+      require('opencode').command(opencode_command)
+      return ''
+    end
+
+    local col, row = pos.wincol, pos.winrow
+    if winid ~= vim.api.nvim_get_current_win() and is_leaf_terminal(bufnr) then
+      -- Leaf 按鼠标位置区分目录和正文，坐标需要扣除行号等标记列和 winbar。
+      local info = vim.fn.getwininfo(winid)[1]
+      col, row = col - info.textoff, row - info.winbar
+      if col < 1 or pos.wincol > info.width or row < 1 or row > info.height then
+        return key
+      end
+    elseif
+      not normal
+      or vim.bo[bufnr].filetype ~= 'sidekick_terminal'
+      or not is_sidekick_fullscreen(bufnr)
+    then
+      return key
+    end
+
+    local event = ('\27[<%d;%d;%dM'):format(button, col, row)
+    vim.api.nvim_chan_send(vim.bo[bufnr].channel, event)
+    return ''
+  end, { expr = true, remap = false })
+end
+
+map_wheel('<ScrollWheelUp>', 64, 'session.half.page.up')
+map_wheel('<ScrollWheelDown>', 65, 'session.half.page.down')
 
 map('n', [[\n]], function() vim.cmd('NvimTreeOpen') end, { desc = 'Open NvimTree' })
 map('n', [[\o]], function() vim.cmd('OutlineToggleFloat') end, { desc = 'Toggle Outline' })
