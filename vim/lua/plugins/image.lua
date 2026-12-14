@@ -1,5 +1,5 @@
 local function init()
-  local use_snack_image = true
+  local use_snack_image = false
   local plugins = {}
   if vim.fn.has('gui_running') == 1 then
     return {}
@@ -27,18 +27,19 @@ local function init()
   else
     table.insert(plugins, {
       '3rd/image.nvim',
+      enabled = false, -- 对 tmux 的支持很差, 暂时不再使用了, 选择在 terminal 里面渲染
       cmd = 'ImageRender',
       event = { 'BufReadPre', 'InsertEnter' },
       config = function()
         require('image').setup({
           processor = 'magick_cli',
           max_height_window_percentage = 100,
-          editor_only_render_when_focused = true,
+          editor_only_render_when_focused = false,
           tmux_show_only_in_active_window = true,
           integrations = {
             markdown = {
               enabled = true,
-              clear_in_insert_mode = false,
+              clear_in_insert_mode = true,
               -- 禁用以避免卡顿/卡死
               download_remote_images = false,
               only_render_image_at_cursor = false,
