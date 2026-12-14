@@ -15,16 +15,20 @@ return {
   event = event,
   cmd = 'Neokitty',
   cond = function()
-    local term, program = vim.env.TERM, vim.env.TERM_PROGRAM
-    if vim.env.TMUX or vim.env.NVIM or #vim.api.nvim_list_uis() ~= 1 then
+    if vim.env.NVIM or vim.fn.has('gui_running') == 1 or #vim.api.nvim_list_uis() ~= 1 then
       return false
     end
-    return term == 'xterm-kitty'
-      or term == 'xterm-ghostty'
-      or term == 'ghostty'
-      or (term == 'xterm-256color' and (program == 'kitty' or program == 'ghostty'))
+    -- tmux、Herdr 和 SSH 可能隐藏外层终端，只排除明确不支持图像的终端。
+    local term = (vim.env.TERM or ''):lower()
+    local program = (vim.env.TERM_PROGRAM or ''):lower()
+    return term ~= 'dumb' and term ~= 'linux' and program ~= 'apple_terminal'
   end,
   opts = function(plugin)
+    -- 占位符用 RGB 编码图片 ID，SSH 不一定会转发 COLORTERM。
+    if require('neokitty.render').placeholders() then
+      vim.o.termguicolors = true
+      vim.env.COLORTERM = 'truecolor'
+    end
     require('neokitty.install').repo = repo
     -- 共享下载的 shim，每个 Nvim 实例独立保存 shell 脚本中的字符尺寸。
     local wrapper_dir = vim.fn.tempname()
@@ -34,7 +38,6 @@ return {
       bin_dir = plugin.dir .. '/bin',
       override_all_terminals = true,
       transfer = 'inline',
-      placeholders = true,
       cache_dir = vim.fn.tempname(),
     }
   end,
