@@ -8,10 +8,10 @@ for i, arg in ipairs(vim.v.argv) do
   end
 end
 
+local repo = 'epheien/neokitty'
 return {
-  'epheien/neokitty',
+  repo,
   branch = 'main',
-  build = 'make build',
   event = event,
   cmd = 'Neokitty',
   cond = function()
@@ -25,14 +25,16 @@ return {
       or (term == 'xterm-256color' and (program == 'kitty' or program == 'ghostty'))
   end,
   opts = function(plugin)
+    require('neokitty.install').repo = repo
+    -- 共享下载的 shim，每个 Nvim 实例独立保存 shell 脚本中的字符尺寸。
+    local wrapper_dir = vim.fn.tempname()
+    require('neokitty.shell').wrapper_dir = function() return wrapper_dir end
     return {
-      shim = plugin.dir .. '/bin/neokitty-shim',
-      auto_download = false,
+      auto_download = true,
+      bin_dir = plugin.dir .. '/bin',
       override_all_terminals = true,
       transfer = 'inline',
       placeholders = true,
-      -- 每个实例独立保存字符尺寸和图片缓存，退出时由 Nvim 清理。
-      bin_dir = vim.fn.tempname(),
       cache_dir = vim.fn.tempname(),
     }
   end,
