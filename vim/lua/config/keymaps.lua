@@ -510,12 +510,8 @@ local function map_wheel(key, button, opencode_command)
       return ''
     end
 
-    local col, row = pos.wincol, pos.winrow
     if winid ~= vim.api.nvim_get_current_win() and is_leaf_terminal(bufnr) then
-      -- Leaf 按鼠标位置区分目录和正文，坐标需要扣除行号等标记列和 winbar。
-      local info = vim.fn.getwininfo(winid)[1]
-      col, row = col - info.textoff, row - info.winbar
-      if col < 1 or pos.wincol > info.width or row < 1 or row > info.height then
+      if pos.line == 0 then
         return key
       end
     elseif
@@ -526,7 +522,7 @@ local function map_wheel(key, button, opencode_command)
       return key
     end
 
-    local event = ('\27[<%d;%d;%dM'):format(button, col, row)
+    local event = ('\27[<%d;%d;%dM'):format(button, pos.wincol, pos.winrow)
     vim.api.nvim_chan_send(vim.bo[bufnr].channel, event)
     return ''
   end, { expr = true, remap = false })
