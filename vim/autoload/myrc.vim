@@ -916,7 +916,9 @@ function myrc#Cstag() abort
     let cword = expand('<cword>')
     " 优先使用 tag 跳转然后再用 cstag
     try
-        if &tagfunc ==# 'v:lua.vim.lsp.tagfunc'
+        " v:lua.vim.lsp.tagfunc or
+        " <Lua ~/opt/nvim-linux-x86_64/share/nvim/runtime/lua/vim/lsp/tagfunc.lua:100>
+        if !empty(&tagfunc)
             " 只能这样做, 舍弃了 Cstag 的 fallback 功能
             " 如果使用 noice.nvim 的话, 只能用原始的 <C-]> 功能
             if luaeval('package.loaded.noice ~= nil')
