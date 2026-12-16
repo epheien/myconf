@@ -204,6 +204,7 @@ else
     alias diff="diff --color=auto"
     # macOS 的 zcat 和 Linux 下的行为不一致，用 gzcat 替代
     alias zcat=gzcat
+    ulimit -n 8192
 fi
 
 # use vim as MANPAGER
@@ -266,6 +267,7 @@ export TLDR_AUTO_UPDATE_DISABLED=1
 export PI_OFFLINE=1 # pi agent 离线模式
 export PI_WEB_SKIP_VERSION_CHECK=1
 export NEXT_TELEMETRY_DISABLED=1
+export LEAF_KITTY_IMAGES=1 # leaf 无脑支持显示图片
 
 unset LESS
 # 在vim里运行terminal的时候，会有这些多余的环境变量，统统干掉！
