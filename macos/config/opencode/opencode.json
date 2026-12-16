@@ -218,6 +218,133 @@
         },
       }
     },
+    // flare 8001 后端 (同一 flare 软件, /v1/models 里有 flare 字段): 目前只服务 qwen4-35b
+    "flare:8001": {
+      "name": "flare:8001 (local)",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://10.74.121.244:8001/v1"
+      },
+      "models": {
+        "qwen4-35b": {
+          "id": "qwen4-35b",
+          // 服务端 /v1/models: 思考开关是 chat_template_kwargs.enable_thinking;
+          // reasoning_effort 支持 xhigh / high / low / off (chat_template_kwargs 侧严格校验这四档,
+          // 顶层还额外接受 none / medium / max 等兼容别名, 实测同值等价)。
+          "reasoning": true,
+          "temperature": true,
+          "modalities": {
+            "input": ["text", "image"],
+            "output": ["text"],
+          },
+          "options": {
+            // opencode 默认会发 temperature=0.55 / top_p=1, 与 Qwen4 服务端的 sampling_defaults
+            // (temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=0.0,
+            // repetition_penalty=1.0) 不符, 故显式写死。
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "top_k": 20,
+            "min_p": 0.0,
+            "presence_penalty": 0.0,
+            "repetition_penalty": 1.0,
+            // 默认思考开启, reasoning_effort 不指定时跟随服务端默认;
+            // 注意服务端会拒绝 enable_thinking=false 与 reasoning_effort 同时出现的冲突组合,
+            // 所以 options 里不写死 reasoning_effort, 由各 variant 覆盖。
+            "chat_template_kwargs": {
+              "enable_thinking": true,      // true 也是模型的默认值
+            },
+          },
+          "variants": {
+            "low": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "low"
+              }
+            },
+            "medium": { "disabled": true },
+            "high": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "high"
+              }
+            },
+            "xhigh": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "xhigh"
+              }
+            },
+            "max": { "disabled": true },
+            "nothink": {
+              "chat_template_kwargs": {
+                "enable_thinking": false
+              }
+            },
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 262144,
+          },
+        },
+        "qwen4-35b-warmind": {
+          "id": "qwen4-35b-warmind",
+          "name": "Qwen4 35B (WARMIND)",
+          // WARMIND: 与上面完全一致, 只是每个请求多带 core_parameters.steering_scale=1.0
+          // (服务端 /v1/models 里该参数默认 0.0, 即关闭转向)。
+          "reasoning": true,
+          "temperature": true,
+          "modalities": {
+            "input": ["text", "image"],
+            "output": ["text"],
+          },
+          "options": {
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "top_k": 20,
+            "min_p": 0.0,
+            "presence_penalty": 0.0,
+            "repetition_penalty": 1.0,
+            "chat_template_kwargs": {
+              "enable_thinking": true,
+            },
+            "core_parameters": {
+              "steering_scale": 1.0,
+            },
+          },
+          "variants": {
+            "low": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "low"
+              }
+            },
+            "medium": { "disabled": true },
+            "high": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "high"
+              }
+            },
+            "xhigh": {
+              "chat_template_kwargs": {
+                "enable_thinking": true,
+                "reasoning_effort": "xhigh"
+              }
+            },
+            "max": { "disabled": true },
+            "nothink": {
+              "chat_template_kwargs": {
+                "enable_thinking": false
+              }
+            },
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 262144,
+          },
+        },
+      }
+    },
     "vllm": {
       "name": "vllm (local)",
       "npm": "@ai-sdk/openai-compatible",
