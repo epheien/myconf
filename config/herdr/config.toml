@@ -3,6 +3,9 @@ onboarding = false
 [ui]
 status_indicators = "symbols"
 
+[ui.toast.clipboard]
+enabled = false
+
 [keys]
 prefix = "ctrl+a"
 
