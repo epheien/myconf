@@ -90,6 +90,7 @@
       "sudo *": "ask",
       "chmod *": "ask",
       "chown *": "ask",
+      "rm -rf /*": "deny",
       "mkfs *": "deny",
       "dd if=* of=*": "deny",
       "git push *": "deny",
