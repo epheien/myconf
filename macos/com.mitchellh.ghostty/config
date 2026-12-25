@@ -85,4 +85,6 @@ bold-color = bright
 
 mouse-scroll-multiplier = 1
 
+bell-features = system
+
 # vim:set ft=config:
