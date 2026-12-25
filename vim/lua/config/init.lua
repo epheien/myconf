@@ -27,6 +27,9 @@ end
 
 require('config.options')
 require('config.autocmds')
+if vim.env.HERDR_ENV == '1' then
+  require('config.herdr_codex')
+end
 
 local function load_config()
   require('config.keymaps')
