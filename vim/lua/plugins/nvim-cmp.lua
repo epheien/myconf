@@ -1,6 +1,7 @@
 return {
   {
     'neovim/nvim-lspconfig',
+    version = '*',
     event = { 'FileType' },
     config = function() require('plugins.config.nvim-lspconfig') end,
     dependencies = { 'ray-x/lsp_signature.nvim' }, -- 需要在 lsp attach 之前加载

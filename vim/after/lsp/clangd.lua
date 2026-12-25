@@ -1,4 +1,7 @@
+---@type vim.lsp.Config
 return {
+  -- filetypes 列表会整体替换，在上游默认类型之外保留 proto。
+  filetypes = { 'c', 'c.doxygen', 'cpp', 'cpp.doxygen', 'objc', 'objcpp', 'cuda', 'proto' },
   cmd = {
     'clangd',
     '--header-insertion=never', -- NOTE: 添加这个选项后, '•' 前缀变成了 ' ', 需要自己过滤掉
