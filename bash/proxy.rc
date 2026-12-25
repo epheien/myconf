@@ -1,6 +1,6 @@
 # vim: set ft=sh:
 proxy() {
-    local HOST_PORT="127.0.0.1:7897"
+    local HOST_PORT="10.9.0.249:7890"
     local HTTP_PROXY_ADDR="http://$HOST_PORT"
     local HTTPS_PROXY_ADDR="$HTTP_PROXY_ADDR"
     local ALL_PROXY_ADDR="socks5://$HOST_PORT"
