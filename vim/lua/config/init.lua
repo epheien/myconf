@@ -27,8 +27,8 @@ end
 
 require('config.options')
 require('config.autocmds')
-if vim.env.HERDR_ENV == '1' then
-  require('config.herdr_codex')
+if vim.env.HERDR_ENV == '1' or vim.env.HC_TERMINAL_ID then
+  require('config.herdr')
 end
 
 local function load_config()

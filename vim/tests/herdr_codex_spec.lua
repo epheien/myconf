@@ -10,19 +10,20 @@ vim.system = function(argv, opts, callback)
   fail = math.max(0, fail - 1)
 end
 
+vim.env.HC_TERMINAL_ID = nil
 vim.env.HERDR_ENV = '1'
 vim.env.HERDR_BIN_PATH = '/mock/herdr'
 vim.env.HERDR_PANE_ID = 'w2:p3'
 vim.env.HERDR_SOCKET_PATH = ''
-local function load_module() dofile('lua/config/herdr_codex.lua') end
+local function load_module() dofile('lua/config/herdr.lua') end
 load_module()
-assert(vim.fn.exists('#HerdrCodex') == 0)
+assert(vim.fn.exists('#HerdrAgent') == 0)
 vim.env.HERDR_SOCKET_PATH = '/mock/socket'
 load_module()
 
 local function event(name, buf, body)
   vim.api.nvim_exec_autocmds(name, {
-    group = 'HerdrCodex',
+    group = 'HerdrAgent',
     buffer = buf,
     data = body and { sequence = '\027]7501;' .. body },
   })
@@ -30,8 +31,10 @@ end
 
 local function terminal()
   local buf = vim.api.nvim_create_buf(false, true)
-  vim.b[buf].terminal_job_id = buf
-  event('TermOpen', buf)
+  vim.api.nvim_buf_call(
+    buf,
+    function() assert(vim.fn.jobstart({ '/bin/sh', '-c', 'read -r line' }, { term = true }) > 0) end
+  )
   return buf
 end
 
@@ -64,6 +67,7 @@ local function expect(expected)
 end
 
 local a, b = terminal(), terminal()
+event('TermRequest', a, 'state=working:app=pi')
 event('TermRequest', a, 'state=working:app=other')
 event('TermRequest', a, 'state=working:app=codex:extra=untrusted')
 event('TermRequest', b, 'state=clear')
@@ -98,7 +102,13 @@ event('TermRequest', a, 'state=done:app=codex')
 event('TermRequest', a, 'state=idle:app=codex')
 expect({ 'idle' })
 event('TermRequest', a, 'state=clear')
-event('TermClose', a)
+vim.api.nvim_chan_send(vim.b[a].terminal_job_id, '\r')
+assert(
+  vim.wait(
+    500,
+    function() return vim.api.nvim_get_chan_info(vim.b[a].terminal_job_id).pty == '' end
+  )
+)
 event('TermRequest', a, 'state=working:app=codex')
 expect({ 'release' })
 
@@ -119,7 +129,12 @@ expect({ 'working', 'idle' })
 event('TermRequest', b, 'state=working:app=codex')
 expect({ 'working' })
 event('TermRequest', b, 'state=idle:app=codex')
-event('BufWipeout', b)
+-- 插件在非嵌套回调中删除缓冲区时，TermClose 和 BufWipeout 都可能被跳过。
+vim.api.nvim_create_autocmd('User', {
+  pattern = 'WipeTerminal',
+  callback = function() vim.api.nvim_buf_delete(b, { force = true }) end,
+})
+vim.api.nvim_exec_autocmds('User', { pattern = 'WipeTerminal' })
 vim.wait(180)
 expect({ 'release' })
 
