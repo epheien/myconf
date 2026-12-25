@@ -178,6 +178,7 @@ local keyBindExcludeApps = {
   'Moonlight',
   'Remote Desktop Manager',
   'aSPICE Pro',
+  'Herdr',
 }
 
 M.keyBindExcludeAppsDict = {}
