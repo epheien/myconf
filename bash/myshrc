@@ -17,7 +17,10 @@ fi
 if [ -n "$ZSH_VERSION" ]; then
     # XXX zsh shell
     # git config --global oh-my-zsh.hide-dirty 1
-    __netns="$(ip netns identify $$ 2>/dev/null)"
+    __netns=""
+    if [ -d /proc/ ]; then
+        __netns="$(ip netns identify $$ 2>/dev/null)"
+    fi
     PROMPT='%(?:%{$fg_bold[green]%}➜ :%{$fg_bold[red]%}➜ [$?]) %M %{$fg[blue]%}$(date "+%m-%d %H:%M:%S.%3N") '
     if [ -n "$__netns" ]; then
         PROMPT="[${__netns}] $PROMPT"'%{$fg[cyan]%}%c%{$reset_color%} $(git_prompt_info)$ '
@@ -254,11 +257,16 @@ DEFAULT_NODE_VERSION=22.20.0
 if [ -d "$HOME/.nvm/versions/node/v$DEFAULT_NODE_VERSION/bin" ]; then
     PATH="$HOME/.nvm/versions/node/v$DEFAULT_NODE_VERSION/bin:$PATH"
 elif [ -d "$HOME/.nvm/versions/node" ]; then
-    output=$(ls -1 "$HOME/.nvm/versions/node" | tail -n1)
-    if [[ -n "$output" ]]; then
-        PATH="$HOME/.nvm/versions/node/$output/bin:$PATH"
-    fi
-    unset output
+    __add_latest_nvm_node() {
+        [ -n "$ZSH_VERSION" ] && setopt localoptions nullglob numericglobsort
+        local __d __latest=""
+        for __d in "$HOME/.nvm/versions/node"/*/; do
+            [ -d "${__d}bin" ] && __latest="${__d%/}"
+        done
+        [ -n "$__latest" ] && PATH="${__latest}/bin:$PATH"
+    }
+    __add_latest_nvm_node
+    unset -f __add_latest_nvm_node
 fi
 # ======================================
 
