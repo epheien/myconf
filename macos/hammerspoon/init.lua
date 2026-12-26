@@ -179,6 +179,7 @@ local keyBindExcludeApps = {
   'Remote Desktop Manager',
   'aSPICE Pro',
   'Herdr',
+  'HC TUI',
 }
 
 M.keyBindExcludeAppsDict = {}
