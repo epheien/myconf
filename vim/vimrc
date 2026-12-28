@@ -21,7 +21,7 @@ function g:OnlyASCII() "{{{
       return s:only_ascii
     endif
     " 对于现代的终端, 只要设置支持 nerd font 的字体即可支持非 ASCII 模式
-    if has('gui_running') || $TERM_PROGRAM =~# '\V\<iTerm\|\<Apple_Terminal\|\<kitty\|\<alacritty\|\<tmux'
+    if has('gui_running') || $TERM_PROGRAM =~# '\V\<iTerm\|\<Apple_Terminal\|\<kitty\|\<alacritty\|\<tmux\|\<ghostty'
         let s:only_ascii = 0
     else
         let s:only_ascii = 1
@@ -309,7 +309,7 @@ if !has('gui_running')
             \n-v-c:block,i-ci-ve:ver25,r-cr:hor20,o:hor50,
             \a:Cursor/lCursor,sm:block-blinkwait175-blinkoff150-blinkon175
         CursorBlinkEnable
-        if $TERM_PROGRAM =~# '\V\<iTerm\|\<tmux\|\<kitty\|\<alacritty'
+        if $TERM_PROGRAM =~# '\V\<iTerm\|\<tmux\|\<kitty\|\<alacritty\|\<ghostty'
             set termguicolors
         endif
     else
@@ -343,11 +343,7 @@ if !has('gui_running')
                     let &t_EI = "\<Esc>]12;" . color_normal . "\x7" " 普通模式的光标颜色
                     let &t_SI = "\<Esc>]12;" . color_insert . "\x7" " 插入模式的光标颜色
                 endif
-            elseif &term =~# "^screen"
-                let &t_SI = "\e[6 q"
-                let &t_EI = "\e[2 q"
-                let &t_SR = "\e[4 q"
-            elseif &term =~# '^tmux'
+            elseif &term =~# '^screen\|^tmux' || &term ==# 'xterm-ghostty'
                 let &t_SI = "\e[6 q"
                 let &t_EI = "\e[2 q"
                 let &t_SR = "\e[4 q"
