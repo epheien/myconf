@@ -1303,6 +1303,9 @@ if has('nvim') && $TERM_PROGRAM !=# 'Apple_Terminal'
     set termguicolors | call s:SetupColorscheme('gruvbox')
 else
     call s:SetupColorscheme('gruvbox-origin')
+    if $TERM_PROGRAM =~# '\V\<iTerm\|\<tmux\|\<kitty\|\<alacritty\|\<ghostty'
+        set termguicolors
+    endif
 endif
 
 if exists(':Rg') != 2
