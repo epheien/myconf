@@ -271,6 +271,7 @@ fi
 # ======================================
 
 export HOMEBREW_NO_AUTO_UPDATE=1
+export HOMEBREW_NO_ANALYTICS=1
 export TLDR_AUTO_UPDATE_DISABLED=1
 export PI_OFFLINE=1 # pi agent 离线模式
 export PI_WEB_SKIP_VERSION_CHECK=1
