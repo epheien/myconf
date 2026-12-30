@@ -48,22 +48,24 @@ function Edge.start(ime)
   local function update(value, id)
     local token, actual, latest = bridge.modeSnapshot()
     if id then self.refresh:stop() end
-    if token ~= focusToken then
+    if token and token ~= focusToken then
       show(actual, latest)
-    elseif id or not token then
-      -- 文件未变时只接受当前焦点的回执。文件被移除时清空色条。
+    elseif id then
       show(value, id)
+    elseif not token then
+      -- 旧输入会话销毁时文件会消失，全局模式仍然有效。
+      show(mode, nil)
     end
   end
 
-  -- 合并应用、窗口和输入框的焦点通知。旧文件不能代表新焦点。
+  -- 切换焦点只使会话号失效。保持已确认的全局模式，等新会话同步。
   self.refresh = hs.timer.delayed.new(0.12, function()
     if not locked and not asleep and ime.refreshMode() == false then self.refresh:start() end
   end)
   local function reset()
     ime.invalidateFocus()
     focusToken = bridge.modeSnapshot()
-    show(nil, nil)
+    show(mode, nil)
     if locked or asleep then self.refresh:stop() else self.refresh:start() end
   end
 

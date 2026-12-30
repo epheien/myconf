@@ -5,6 +5,9 @@ local pending
 local history = {}
 local now = hs.timer.absoluteTime
 local ms = 1000000
+-- 冷启动时可能先激活应用，稍后才有输入框。仅对初读退避，单位为毫秒。
+local readRetries = { 0 }
+local activationRetries = { 0, 200, 400 }
 
 -- 输入源和焦点。查询不切换系统输入源，设置时才选中鼠须管。
 function M.ensureSource()
@@ -24,7 +27,10 @@ end
 -- 色条只接收当前应用的实际回执。显示异常不能中断切换或用户回调。
 local modeListener
 function M.onMode(fn) modeListener = fn end
-function M.isActive() return currentApp() ~= nil end
+-- 焦点交接时前台应用可能短暂为空，显示状态只取决于输入源和安全输入。
+function M.isActive()
+  return not hs.eventtap.isSecureInputEnabled() and hs.keycodes.currentSourceID() == source
+end
 
 local function observed(mode, session)
   if not modeListener then return end
@@ -92,6 +98,8 @@ end
 
 local function send(p, app)
   local op = p.key or (p.phase == 'set' and p.target or 'get')
+  -- 激活时的初读带上西文偏好，避免已经是西文的新窗口先切中文再切回来。
+  if p.phase == 'read' and p.trace.origin == 'activation' and p.target == 'en' then op = 'activate' end
   local id, err = bridge.send(app, op, p.session)
   if not id then return finish(p, nil, err) end
   p.id, p.deadline = id, now() + 200 * ms
@@ -111,10 +119,11 @@ local function advance()
     if not result then
       if now() < p.deadline then return end
       p.step.status = 'timeout'
-      -- 新窗口第一次探测时可能还没有输入焦点。只补一次初读，不重发切换键。
-      if p.phase ~= 'read' or p.retried then return finish(p, nil, 'timeout') end
+      local delays = p.trace.origin == 'activation' and activationRetries or readRetries
+      local delay = p.phase == 'read' and delays[#p.trace.steps]
+      if not delay then return finish(p, nil, 'timeout') end
       bridge.clear(p.id)
-      p.id, p.retried = nil, true
+      p.id, p.retryAt = nil, now() + delay * ms
       return
     end
     bridge.clear(p.id)
@@ -139,7 +148,9 @@ local function advance()
       p.phase = 'set'
     end
   end
-  if now() - p.started >= 850 * ms then return finish(p, nil, 'busy') end
+  local budget = p.trace.origin == 'activation' and 1800 or 850
+  if now() - (p.mergedAt or p.started) >= budget * ms then return finish(p, nil, 'busy') end
+  if p.retryAt and now() < p.retryAt then return end
   if not busy() then send(p, app) end
 end
 
@@ -161,6 +172,8 @@ local function setMode(target, callback, origin, key)
       local t = previous.trace
       table.insert(t.steps, { phase = 'superseded', origin = t.origin, target = t.target })
       t.origin, t.target = trace.origin, target
+      -- 保留已投递步骤的截止时间，新请求的后续步骤从合并时重新计时。
+      previous.mergedAt = now()
       previous.target, previous.callback = target, callback
       if old then old(nil, 'superseded') end
       return true

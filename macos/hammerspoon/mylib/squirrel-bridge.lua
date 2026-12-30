@@ -25,8 +25,9 @@ function B.modeSnapshot()
 end
 
 function B.send(app, op, session)
-  -- 只有查询和两个专用功能键能直接作用于当前输入会话。
-  if op ~= 'get' and op ~= 'F18' and op ~= 'F19' and (not session or session == '0') then
+  -- 初读和两个专用功能键可直接作用于当前输入会话，设置和回读必须指定会话。
+  local initial = op == 'get' or op == 'activate' or op == 'F18' or op == 'F19'
+  if not initial and (not session or session == '0') then
     return nil, 'missing_session'
   end
   local id = string.format('%.0f', hs.timer.absoluteTime())

@@ -34,6 +34,10 @@ local function session(english)
     self.english = value
     self.notify(self, 'ascii_mode')
   end
+  function ctx:set_option(name, value)
+    assert(name == 'ascii_mode')
+    self:setEnglish(value)
+  end
   local env = { engine = { context = ctx } }
   -- 只允许用原生功能键定向设置模式，不借用 Shift、Control 或 Option。
   function env.engine:process_key(key)
@@ -117,12 +121,12 @@ local function event(code, down)
     local f = assert(io.open(file .. '.request'))
     local op = assert(f:read('l'):match('^%d+ %d+ (%w+)'))
     f:close()
-    if op ~= 'get' then
+    if op ~= 'get' and op ~= 'activate' then
       if fault == 'switch' then current = b end
       if fault == 'lost_set' then return end
     end
     assert(deliver(current, wakeKey, down) == 1)
-    if fault == 'revert' and op ~= 'get' and not down then current.engine.context.english = true end
+    if fault == 'revert' and op ~= 'get' and op ~= 'activate' and not down then current.engine.context:setEnglish(true) end
   end
   return ev
 end
@@ -189,11 +193,76 @@ ime.toZhIM(); expect('confirmed', 'zh'); assert(modeKeys == 1)
 ime.toZhIM(); expect('confirmed', 'zh'); assert(modeKeys == 1)
 ime.toEnIM(); pump(2); ime.toZhIM(); expect('confirmed', 'zh')
 ime.toEnIM(); expect('confirmed', 'en')
+print('PASS isolated modifiers, no-op, rapid reversal and readback')
+
+-- 普通应用共享最后的模式。即使焦点查询还没有发出，首个真实按键也要用新模式。
 current = b
+assert(not b.engine.context.english)
+assert(ime.getIM() == 'en' and b.engine.context.english)
+ime.pressKey('F19'); expect('confirmed', 'zh')
+current = a
+assert(ime.onActivate(false))
+assert(deliver(a, 110, true) == 2 and not a.engine.context.english)
 assert(ime.getIM() == 'zh')
+-- 模拟微信中文 → 已经是西文的终端 → 微信，终端对西文的要求必须传回全局。
+local terminal = session(true)
+local previousKeys = modeKeys
+current = terminal
+assert(ime.onActivate(true)); expect('confirmed', 'en')
+assert(terminal.engine.context.english and modeKeys == previousKeys, 'already English terminal switched twice')
+assert(#ime.diagnostics().last.steps == 1)
+current = a
+assert(ime.onActivate(false))
+ime.refreshMode(); pump()
+assert(a.engine.context.english and ime.getIM() == 'en')
+assert(deliver(a, 110, true) == 2 and a.engine.context.english)
+-- 关闭会话不清空全局模式，后台会话的默认值和通知也不能覆盖它。
+a.engine.context:setEnglish(false)
+hs_ime.fini(terminal)
+local fresh = session(true)
+assert(deliver(fresh, 110, true) == 2 and not fresh.engine.context.english)
+a.engine.context:setEnglish(true)
+hs_ime.fini(fresh)
+assert(deliver(a, 110, true) == 2 and not a.engine.context.english)
+ime.toEnIM(); expect('confirmed', 'en')
+print('PASS global mode across ordinary apps, terminal, first key and session teardown')
+
+-- 冷启动的终端晚于应用激活事件才有输入框。仅重试初读，手动切换可随时抢占。
+ime.pressKey('F19'); expect('confirmed', 'zh')
+local coldApp = session(true)
+current = coldApp
+fault = 'drop'
+ime.onActivate(true); pump(160)
+assert(tick, 'activation ended before cold window became ready')
+fault = nil
+expect('confirmed', 'en')
+local activation = ime.diagnostics().last
+assert(activation.origin == 'activation' and #activation.steps >= 4)
+for index = 1, 3 do assert(activation.steps[index].op == 'activate') end
 current = a
 assert(ime.getIM() == 'en')
-print('PASS isolated modifiers, independent sessions, no-op, rapid reversal and readback')
+fault = 'drop'
+ime.onActivate(true); pump(100)
+fault = nil
+ime.pressKey('F19'); expect('confirmed', 'zh')
+ime.pressKey('F18'); expect('confirmed', 'en')
+print('PASS cold activation retries only initial reads and yields to manual requests')
+
+-- 终端的第四次初读才成功，自动切换已发出。新的反向请求要有自己的等待时间。
+ime.pressKey('F19'); expect('confirmed', 'zh')
+fault = 'drop'
+ime.onActivate(true); pump(160)
+fault = nil
+for _ = 1, 120 do
+  pump(1)
+  if a.engine.context.english then break end
+end
+assert(tick and a.engine.context.english)
+ime.toZhIM(nil, 'url')
+expect('confirmed', 'zh')
+assert(not a.engine.context.english)
+ime.toEnIM(); expect('confirmed', 'en')
+print('PASS new request during delayed activation retains its own timeout')
 
 -- 同一应用换输入框。后发的西文请求不能沿用旧输入框尚未处理的西文回执。
 local superseded
@@ -396,12 +465,12 @@ hs.screen = {
   end,
 }
 hs.canvas = { new = function(frame)
-  local bar = { frame = frame }
+  local bar = { frame = frame, hides = 0 }
   function bar:level(level) assert(level == 'overlay'); return self end
   function bar:behavior() return self end
   function bar:clickActivating(activate) assert(not activate) end
   function bar:show() self.visible = true end
-  function bar:hide() self.visible = false end
+  function bar:hide() self.hides = self.hides + 1; self.visible = false end
   function bar:delete() self.deleted = true end
   bars[#bars + 1] = bar
   return bar
@@ -434,9 +503,37 @@ a.engine.context:setEnglish(true); listeners.mode()
 assert(edge.status().mode == 'en' and not bars[1].visible and not bars[2].visible)
 ime.pressKey('F19'); expect('confirmed', 'zh')
 assert(bars[1].visible and edge.status().session == a.session)
+-- 终端手动切中文后回到普通应用。即使新输入框之前是西文，红条也不能闪。
+local hides, keysBefore = bars[1].hides, modeKeys
+local ordinary = session(true)
+current = ordinary
+local front = hs.application.frontmostApplication
+hs.application.frontmostApplication = function() return nil end
+edge.focusChanged()
+hs.application.frontmostApplication = front
 edge.focusChanged(); listeners.mode()
-assert(not bars[1].visible and not edge.status().mode, 'stale file after focus change')
+assert(ime.onActivate(false))
+assert(bars[1].visible and edge.status().mode == 'zh' and not edge.status().session,
+  'focus transition hid confirmed global Chinese mode')
 listeners.refresh(); pump()
+assert(not ordinary.engine.context.english and edge.status().session == ordinary.session)
+assert(bars[1].hides == hides and modeKeys == keysBefore, 'unnecessary hide or switch')
+-- 旧会话关闭、焦点查询暂时无回执，仍沿用全局模式。
+hs_ime.fini(ordinary); listeners.mode()
+current = a
+edge.focusChanged()
+fault = 'drop'; listeners.refresh(); pump(); fault = nil
+assert(bars[1].visible and bars[1].hides == hides)
+edge.focusChanged(); listeners.refresh(); pump()
+assert(edge.status().session == a.session and bars[1].hides == hides)
+-- 输入源没变的重复通知也不能导致闪烁，安全输入仍需隐藏。
+listeners.source(); listeners.refresh(); pump()
+assert(bars[1].hides == hides)
+secure = true; edge.focusChanged()
+assert(not bars[1].visible and not edge.status().mode)
+secure = false; edge.focusChanged(); listeners.refresh(); pump()
+assert(bars[1].visible)
+print('PASS uninterrupted Chinese indicator across focus, session teardown and missing replies')
 -- F18 的回执还在路上时，手动 Shift 又切回中文。两个通知顺序都要保留最后的模式。
 for _, fileFirst in ipairs({ true, false }) do
   ime.pressKey('F18'); pump(1)
@@ -450,12 +547,15 @@ end
 -- 没有收到辅助功能通知时，也不能拿旧输入框的回执覆盖新会话。
 ime.refreshMode(); pump(1)
 current = session(true)
-assert(deliver(current, 97, true) == 2)
+assert(deliver(current, 97, true) == 2 and not current.engine.context.english)
+current.engine.context:setEnglish(true)
 pump(); listeners.mode()
 assert(not bars[1].visible and edge.status().session == current.session, 'stale reply hid session change')
 current = a
-assert(deliver(current, 97, true) == 2)
+assert(deliver(current, 97, true) == 2 and current.engine.context.english)
 listeners.mode()
+assert(not bars[1].visible)
+ime.pressKey('F19'); expect('confirmed', 'zh')
 print('PASS native changes beat late replies for both event orders and across sessions')
 frames[2] = nil
 listeners.screen()
