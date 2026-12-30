@@ -1,4 +1,4 @@
 patch:
-  style/font_point: 14
+  style/font_point: 16
   style/candidate_list_layout: linear
   #style/show_paging: true
