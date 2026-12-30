@@ -1,7 +1,17 @@
 patch:
   switches/@0/reset: 1    # 新会话默认英文（ascii_mode）
   switches/@3/reset: 1    # 默认开启英文标点（ascii_punct）
+  # 西文模式下 ascii_composer 会直接放行功能键，先让 key_binder 处理。
+  engine/processors/@0: key_binder
+  engine/processors/@1: ascii_composer
+  engine/processors/@2: recognizer
   engine/processors/@before 0: lua_processor@hs_ime
+  key_binder/bindings/+:
+    - { when: always, accept: F18, set_option: ascii_mode }
+    - { when: always, accept: F19, unset_option: ascii_mode }
+    # Karabiner 允许在 Caps Lock 开启时单按 ⌘。
+    - { when: always, accept: Lock+F18, set_option: ascii_mode }
+    - { when: always, accept: Lock+F19, unset_option: ascii_mode }
 
   # 挂载 melt_eng 英文词库（中英混输）
   schema/dependencies/@next: melt_eng

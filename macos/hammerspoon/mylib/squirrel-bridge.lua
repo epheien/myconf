@@ -12,9 +12,12 @@ local function read(path)
 end
 
 function B.send(app, op, session)
-  if op ~= 'get' and (not session or session == '0') then return nil, 'missing_session' end
+  -- 只有查询和两个专用功能键能直接作用于当前输入会话。
+  if op ~= 'get' and op ~= 'F18' and op ~= 'F19' and (not session or session == '0') then
+    return nil, 'missing_session'
+  end
   local id = string.format('%.0f', hs.timer.absoluteTime())
-  local key = hs.keycodes.map.rightctrl
+  local key = hs.keycodes.map.rightcmd
   if not key then return nil, 'missing_key' end
   local f = io.open(request .. '.tmp', 'w')
   if not f then return nil, 'open_failed' end
@@ -23,9 +26,9 @@ function B.send(app, op, session)
     os.remove(request .. '.tmp')
     return nil, 'write_failed'
   end
-  -- 两参数构造保留 flagsChanged。即使实体键已松开，合成事件仍可能继承 ⌘。
-  -- 右 Control 仅唤起目标会话，应用收不到用于切换的 Shift。
-  hs.eventtap.event.newKeyEvent(key, true):setFlags({ ctrl = true }):post(app)
+  -- 两参数构造保留 flagsChanged。显式设置标记，不继承实体按键的修饰键。
+  -- 仅向目标应用投递右 Command，不经过 Karabiner 的实体键映射。
+  hs.eventtap.event.newKeyEvent(key, true):setFlags({ cmd = true }):post(app)
   hs.eventtap.event.newKeyEvent(key, false):setFlags({}):post(app)
   return id
 end

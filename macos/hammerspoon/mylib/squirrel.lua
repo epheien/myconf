@@ -78,7 +78,7 @@ local function finish(p, mode, reason)
 end
 
 local function send(p, app)
-  local op = p.phase == 'set' and p.target or 'get'
+  local op = p.key or (p.phase == 'set' and p.target or 'get')
   local id, err = bridge.send(app, op, p.session)
   if not id then return finish(p, nil, err) end
   p.id, p.deadline = id, now() + 200 * ms
@@ -98,7 +98,7 @@ local function advance()
     if not result then
       if now() < p.deadline then return end
       p.step.status = 'timeout'
-      -- 新窗口第一次探测时可能还没有输入焦点。只补一次初读，不重发 Shift。
+      -- 新窗口第一次探测时可能还没有输入焦点。只补一次初读，不重发切换键。
       if p.phase ~= 'read' or p.retried then return finish(p, nil, 'timeout') end
       bridge.clear(p.id)
       p.id, p.retried = nil, true
@@ -110,7 +110,11 @@ local function advance()
     if result.status ~= 'ok' then return finish(p, nil, result.status) end
     if p.session and p.session ~= result.session then return finish(p, nil, 'session_changed') end
     p.session = result.session
-    if p.phase == 'set' then
+    if p.key then
+      -- 手动按键只有一次请求，直接核对处理该键的当前会话回执。
+      if result.mode ~= p.target then return finish(p, nil, 'mismatch') end
+      return finish(p, result.mode, 'confirmed')
+    elseif p.phase == 'set' then
       p.sent, p.phase = p.step.op, 'verify'
     elseif result.mode == p.target then
       return finish(p, result.mode, 'confirmed')
@@ -124,7 +128,7 @@ local function advance()
   if not busy() then send(p, app) end
 end
 
-local function setMode(target, callback, origin)
+local function setMode(target, callback, origin, key)
   local trace = { time = os.date('%H:%M:%S'), origin = origin or 'lua', target = target, steps = {} }
   M.ensureSource()
   local app, err = currentApp()
@@ -136,8 +140,8 @@ local function setMode(target, callback, origin)
   local previous = pending
   if previous and previous.pid == trace.pid then
     if origin == 'activation' then return true end
-    -- 已经发出的切换请求不能撤回，等待其回执后再按最新目标回读。
-    if previous.phase == 'set' and previous.id then
+    -- 自动化请求可合并。手动键必须发给当前输入框，不能沿用旧会话的回读。
+    if not key and previous.phase == 'set' and previous.id then
       local old = previous.callback
       local t = previous.trace
       table.insert(t.steps, { phase = 'superseded', origin = t.origin, target = t.target })
@@ -149,11 +153,20 @@ local function setMode(target, callback, origin)
   end
   -- 同一应用也可能换了输入框。新请求不能用上次初读或回读的结果确认。
   if previous then stopRequest(previous, nil, previous.pid == trace.pid and 'superseded' or 'focus_changed') end
-  pending = { target = target, pid = trace.pid, started = now(), phase = 'read', callback = callback, trace = trace }
+  pending = {
+    target = target, pid = trace.pid, started = now(), phase = key and 'key' or 'read',
+    key = key, callback = callback, trace = trace,
+  }
   pending.timer = hs.timer.doEvery(0.005, advance)
   -- 回调可能再次请求切换，先完成新旧定时器的交接。
   if previous and previous.callback then previous.callback(nil, previous.trace.status, previous.trace) end
   return true
+end
+
+function M.pressKey(key)
+  if key == 'F18' then return setMode('en', nil, 'left_command', key) end
+  if key == 'F19' then return setMode('zh', nil, 'right_command', key) end
+  return false, 'invalid_key'
 end
 
 function M.toEnIM(callback, origin) return setMode('en', callback, origin) end

@@ -6,8 +6,8 @@ function K.start(ime)
   local down, up = event.types.keyDown, event.types.keyUp
   local autorepeat = event.properties.keyboardEventAutorepeat
   local signals = {
-    [hs.keycodes.map.f18] = { switch = ime.toEnIM, origin = 'left_command' },
-    [hs.keycodes.map.f19] = { switch = ime.toZhIM, origin = 'right_command' },
+    [hs.keycodes.map.f18] = 'F18',
+    [hs.keycodes.map.f19] = 'F19',
   }
 
   return hs.eventtap.new({ down, up }, function(e)
@@ -16,8 +16,8 @@ function K.start(ime)
 
     -- 重复和释放也要拦截。切换失败时同样不能把功能键放行给前台。
     if e:getType() == down and e:getProperty(autorepeat) == 0 then
-      local ok, err = pcall(signal.switch, nil, signal.origin)
-      if not ok then print('[squirrel] ' .. signal.origin .. ' ' .. tostring(err)) end
+      local ok, err = pcall(ime.pressKey, signal)
+      if not ok then print('[squirrel] ' .. signal .. ' ' .. tostring(err)) end
     end
     return true
   end):start()

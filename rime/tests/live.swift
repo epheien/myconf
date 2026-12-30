@@ -37,11 +37,39 @@ func typeKey(_ key: CGKeyCode, _ literal: String) {
     if !context.handleEvent(input) { field.insertText(literal, replacementRange: field.selectedRange()) }
 }
 
-var stage = 0
+// 只交给当前测试输入框，绕过全局按键监听，直接验证鼠须管的原生绑定。
+func nativeMode(_ english: Bool) {
+    let name = english ? "F18" : "F19"
+    let event = CGEvent(keyboardEventSource: nil, virtualKey: english ? 79 : 80, keyDown: true)!
+    event.flags = .maskSecondaryFn
+    guard let input = NSEvent(cgEvent: event), field.inputContext?.handleEvent(input) == true
+    else { finish("鼠须管未接收 " + name) }
+}
+
+var stage = -3
 var candidate = ""
 func advance() {
     guard app.isActive, window.isKeyWindow, window.firstResponder === field else { finish("测试窗口失去焦点") }
     switch stage {
+    case -3:
+        nativeMode(true)
+        nativeMode(false)
+        nativeMode(false)
+    case -2:
+        typeKey(45, "n")
+        typeKey(34, "i")
+        guard field.hasMarkedText() else { finish("重复 F19 后未进入中文组词") }
+        nativeMode(true)
+        nativeMode(true)
+        guard field.hasMarkedText() else { finish("F18 清除了未提交的拼音") }
+        typeKey(0, "a")
+        typeKey(36, "\r")
+    case -1:
+        typeKey(11, "b")
+        guard !field.hasMarkedText(), field.string == "niab" else { finish("F18 未保持西文或丢失拼音") }
+        print("PASS 原生 F19、F18 定向切换，重复按键、保留组词、提交后保持西文")
+        field.string = ""
+        reads = 0
     case 0:
         request(true)
     case 1:
@@ -84,15 +112,14 @@ func advance() {
         guard field.hasMarkedText() else { finish("未进入中文组词状态") }
         request(true)
     case 8:
-        guard field.hasMarkedText() else { finish("左 Shift 提前提交了候选") }
+        guard field.hasMarkedText() else { finish("原生 F18 未保留组词") }
         typeKey(0, "a")
         typeKey(36, "\r")
     default:
         guard field.string == candidate + "abnia" else { finish("未保留原始的 nia") }
         typeKey(45, "n")
-        guard field.hasMarkedText() else { finish("结束临时西文后没有回到中文") }
-        typeKey(53, "\u{1b}")
-        print("PASS 组词中保留 ni，追加 a 并回车提交 nia，自动回到中文")
+        guard !field.hasMarkedText(), field.string == candidate + "abnian" else { finish("提交后未保持西文") }
+        print("PASS 组词中保留 ni，追加 a 并回车提交 nia，继续保持西文")
         finish()
     }
     stage += 1
@@ -102,10 +129,10 @@ func advance() {
 let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
     if event.type == .keyDown { finish("收到外部按键，已停止") }
     if event.keyCode == 56 || event.keyCode == 60 { finish("前台应用意外收到 Shift") }
-    if event.keyCode == 62 {
+    if event.keyCode == 54 {
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control, .function, .capsLock])
-        guard flags.isEmpty || flags == .control else { finish("右 Control 事件夹带额外修饰键") }
-        if flags == .control { reads += 1 }
+        guard flags.isEmpty || flags == .command else { finish("右 Command 事件夹带额外修饰键") }
+        if flags == .command { reads += 1 }
     }
     return event
 }

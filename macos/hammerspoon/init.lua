@@ -135,7 +135,7 @@ end):start()
 local front = hs.application.frontmostApplication()
 onActivate(front and front:name(), true)
 
--- 全局接收 Karabiner 的单按信号，不随应用的编辑快捷键一起禁用。
+-- 功能键交给输入法后，终端仍可能把它写入 PTY。统一拦截，再送入 Rime。
 M.imeKeys = require('mylib/squirrel-keys').start(squirrel)
 
 -- URL 只供 Vim 等外部调用。

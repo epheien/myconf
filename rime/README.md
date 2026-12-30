@@ -6,9 +6,13 @@
 
 1. 在 macOS「系统设置 → 键盘 → 文字输入」添加鼠须管简体。从仓库根目录运行 `./rime/setup.sh`，在鼠须管菜单中重新部署。需要带 librime-lua 的鼠须管。
 2. 确认 `~/.hammerspoon` 指向 `macos/hammerspoon`，允许 Hammerspoon 使用辅助功能并设为登录时启动。按 ⌃⌥⌘R 重载。
-3. 将 `macos/karabiner.json` 中单按左、右 Command 的两条规则合入当前 Karabiner 配置，保留本机设备映射。Karabiner 只在单按左、右 ⌘ 松开时分别发出 F18、F19，按下 ⌘ 时若已按住其他修饰键（Caps Lock 除外），或按住 ⌘ 后再按其他键，均保留原组合键行为。
+3. 将 `macos/karabiner.json` 中单按左、右 Command 的两条规则合入当前 Karabiner 配置，保留本机设备映射。Karabiner 在单按左、右 ⌘ 松开时分别发送 F18、F19，组合键仍使用原来的 ⌘。
 
-Hammerspoon 通过 `hs.eventtap` 全局拦截 F18、F19 的按下、重复和释放，首次按下就直接调用切换接口。两个功能键专用于切换，带 Fn 也会拦截。此路径不启动 shell 或 `open`。如果 Hammerspoon 退出或系统暂停了监听，功能键可能传给前台应用。
+## 按键路径
+
+- 在 `luna_pinyin_simp.custom.yaml` 中，F18 通过 `set_option: ascii_mode` 固定西文，F19 通过 `unset_option: ascii_mode` 固定中文。`key_binder` 排在 `ascii_composer` 前面，确保空闲西文状态下也能处理 F19。方案还匹配 Caps Lock 开启时的两个功能键。
+- kitty 和 Ghostty 在输入法处理完功能键后仍可能写出转义序列。Hammerspoon 使用 `hs.eventtap` 在所有应用中拦截 F18、F19 的按下、重复与释放，只转发首次按下。两个功能键专用于切换。Hammerspoon 退出或监听被系统暂停时，终端可能直接收到它们。
+- Hammerspoon 将键名发给当前会话。Rime 在引擎内执行同一个原生绑定并回报实际模式。已达目标时只回报模式。一次单按通常只需一次请求，不启动 shell，不依赖 Shift 或 Control。
 
 ## 使用
 
@@ -17,44 +21,45 @@ Hammerspoon 通过 `hs.eventtap` 全局拦截 F18、F19 的按下、重复和释
 | 单按左 ⌘，西文 | `MyConf.toEnIM()` | `open -g hammerspoon://toEnIM` |
 | 单按右 ⌘，中文 | `MyConf.toZhIM()` | `open -g hammerspoon://toZhIM` |
 | 查询，亦可按 ⌃⌘I | `MyConf.getIM()` | `open -g hammerspoon://getIM` |
-| 查看最近十次切换 | `MyConf.ime.report()` | `open -g hammerspoon://imeDebug` |
+| 查看最近十次请求 | `MyConf.ime.report()` | `open -g hammerspoon://imeDebug` |
 
 切换时由鼠须管提供原生反馈。Hammerspoon 仅在主动查询时显示模式和会话号。Vim 的 URL 和 SSH 下的 OSC 52 剪贴板指令 `toEnIM()` 继续可用。手动按 Shift 仍走鼠须管的原配置。
 
 ## 分层排查
 
-先在有光标的窗口里单按右 ⌘，输入 `ni` 并按空格选字。再单按左 ⌘ 输入 `ab`。有问题时再打开 `imeDebug`。打开控制台会改变前台应用，在控制台直接调用 `getIM()` 查到的是控制台自己的会话。
+先在有光标的窗口里单按右 ⌘，输入 `ni` 并按空格选字。再单按左 ⌘ 输入 `ab`。可按 ⌃⌘I 查询当前会话。排查切换时先在目标窗口触发请求再打开 `imeDebug`，控制台有自己的会话。
 
 ```text
-10:12:30  782  right_command→zh  read(#4 en)  set(#4 en→zh)  verify(#4 zh)  confirmed  27ms
-10:12:31  782  right_command→zh  read(#4 zh)  confirmed  10ms
+10:12:30  782  url→zh  read(#4 en)  set(#4 en→zh)  verify(#4 zh)  confirmed  27ms
+10:12:31  782  left_command→en  key(#4 zh→en)  confirmed  10ms
 ```
 
 | 位置 | 单独验证 | 如何判断 |
 | --- | --- | --- |
-| Karabiner → `mylib/squirrel-keys.lua` | 查看 `MyConf.imeKeys:isEnabled()` 并对比单按 ⌘ 和直接打开切换 URL | 监听应为 `true`。单按对应 `left_command` 或 `right_command`，外部调用显示 `url`。若只有 URL 生效，检查当前 Karabiner 配置的 F18/F19 映射和系统安全输入状态。 |
+| Karabiner → `mylib/squirrel-keys.lua` | 检查 `MyConf.imeKeys:isEnabled()`、当前 Karabiner 配置和 `imeDebug` | 监听应为 `true`。单按应显示 `left_command` 或 `right_command`。原始键名见 `MyConf.ime.history()` 中的 `steps[].op`。 |
+| `key_binder` | 检查编译后的 `build/luna_pinyin_simp.schema.yaml` 或执行下方实机测试 | 回执为 `mismatch` 时检查 F18、F19 的绑定和处理器顺序。 |
 | `mylib/squirrel.lua` | 在目标窗口按 ⌃⌘I | `inactive` 表示未选中鼠须管简体，`secure` 表示系统开启安全输入，`busy` 表示修饰键未释放或等待超时。 |
-| `mylib/squirrel-bridge.lua` | 查看 `hs.inspect(MyConf.ime.history())` 中的步骤和编号 | `read(timeout)` 表示当前请求未收到匹配回执。先确认有输入焦点，再检查方案是否已部署 `lua_processor@hs_ime`。`read` 正常但持续 `set(timeout)` 时，运行下方的实机测试，检查右 Control 是否夹带其他修饰键，前台应用是否收到意外的 Shift。 |
-| `rime.lua` | 比较 `read`、`set`、`verify` 中的会话号与模式 | 同一会话已达目标时只有 `read`。换应用或换会话会报告 `focus_changed` 或 `session_changed`。回读与目标不同会报告 `verify_failed`。 |
+| `mylib/squirrel-bridge.lua` | 查看 `hs.inspect(MyConf.ime.history())` 中的步骤和编号 | `read(timeout)` 表示当前请求未收到匹配回执。先确认有输入焦点，再检查方案是否已部署 `lua_processor@hs_ime`。`read` 正常但持续 `set(timeout)` 时，运行下方的实机测试，检查右 Command 是否夹带其他修饰键，前台应用是否收到意外的 Shift。 |
+| `rime.lua` | 比较 `read`、`set`、`verify` 中的会话号与模式 | 自动化请求在同一会话已达目标时只有 `read`。换应用或换会话会报告 `focus_changed` 或 `session_changed`。回读与目标不同会报告 `verify_failed`。 |
 
 历史只保存在内存中，重载即清空。记录时间、进程号、来源、目标、各步骤的回执和耗时，不记录输入文字。若有多次切换，可检查刚确认后是否又出现 `activation→en`、`osc52→en` 或其他请求。
 
 ## 接口约定
 
 - `MyConf.getIM()` 同步读取，最多轮询 60 ms。成功返回 `mode, "confirmed", nil, session`，其中 `mode` 为 `"en"` 或 `"zh"`。切换中返回 `nil, "pending", target`，其他失败返回 `nil, reason`。不使用上次查询的结果。
-- `MyConf.toEnIM(callback)` 和 `MyConf.toZhIM(callback)` 异步执行。返回 `true` 仅表示接收了请求，立即拒绝时返回 `false, reason`。可选回调接收 `mode, status, trace`。只有 `confirmed` 表示已确认。后来的显式请求会替换目标，旧回调收到 `nil, "superseded"`。初读或回读期间收到新请求时，会重新查询当前输入框。若切换请求已发出且尚未收到回执，会先等回执，再核对最新目标。
+- `MyConf.toEnIM(callback)` 和 `MyConf.toZhIM(callback)` 异步执行。返回 `true` 仅表示接收了请求，立即拒绝时返回 `false, reason`。可选回调接收 `mode, status, trace`。只有 `confirmed` 表示已确认。后来的显式请求会替换目标，旧回调收到 `nil, "superseded"`。初读或回读期间收到新请求时，会重新查询当前输入框。自动化设置已发出时，后续自动化请求会先等回执，再核对最新目标。手动 F18、F19 始终向当前输入框发起独立请求，不继承上一个输入框的会话号。
 - `MyConf.ime.diagnostics()` 返回系统输入源、正在进行的请求和上次切换结果，不触发查询。原始记录可查 `MyConf.ime.history()`。
 
-Hammerspoon 只向前台应用投递右 Control，唤起当前输入会话。按下事件只带 Control 标记，释放事件清空标记，避免继承其他合成事件的 ⌘。即使应用重复转发事件或只转发释放事件，Rime 在同一会话内也只处理一次该编号。
+传输时 Hammerspoon 只向目标进程投递右 Command 的按下与释放事件，唤起输入会话，不经过 Karabiner 的实体键映射。鼠须管没有为右 Command 绑定切换动作。`lua_processor@hs_ime` 只拦截有有效请求的右 Command 和配对的释放事件。即使客户端重复转发或只转发释放事件，同一会话也只处理一次该编号。
 
-初读与目标不同时，Rime 复核会话号与当前模式，在引擎内先用没有切换绑定的左 Control 释放事件重置残留的修饰键状态，再处理一对左 Shift 按下和释放事件，读取实际模式并回报。当前方案的 `Control_L` 和 `Control_R` 都是 `noop`。应用不会收到这个 Shift。Hammerspoon 再向同一会话查询一次，核对最终结果。每一步最多等 200 ms，新窗口首次读取超时只补读一次，不重发 Shift。
+按键请求 `F18`、`F19` 直接使用当前输入会话。Vim、应用自动化等调用的 `en`、`zh` 请求先读当前模式，在需要切换时复核会话号，执行对应的 F18 或 F19，再回读一次。每步最多等 200 ms，新窗口首次读取超时只补读一次，不重发切换键。
 
-当前方案的左 Shift 使用 `inline_ascii`。组词中切到西文会保留拼音，例如输入 `ni` 后单按左 ⌘，再输入 `a` 并回车，会提交 `nia` 并自动回到中文。没有组词时切到西文会保持西文。手动按右 Shift 仍使用原有的 `commit_text`。
+**组词中按左 ⌘ 会保留未提交的拼音。** 例如输入 `ni` 后单按左 ⌘，再输入 `a` 并回车，提交 `nia` 后保持西文。自动化切换到西文也有相同行为。手动左 Shift 仍使用 `inline_ascii`，提交后自动回到中文。右 Shift 仍使用 `commit_text`。
 
-两端通过 `~/Library/Rime/.hs-ime.request` 和 `.hs-ime.reply` 交换临时消息，按编号匹配并清理。请求字段依次为编号、Unix 秒、`get/en/zh`、会话号（初读为 0），回执为编号、会话号、原模式、实际模式、处理状态。普通字符键不访问文件。
+两端通过 `~/Library/Rime/.hs-ime.request` 和 `.hs-ime.reply` 交换临时消息，按编号匹配并清理。请求字段依次为编号、Unix 秒、操作（`get/en/zh/F18/F19`）、会话号（初读和按键请求为 0），回执为编号、会话号、原模式、实际模式、处理状态。普通字符键不访问文件。
 
 ## 回归测试
 
-在仓库根目录运行 `./rime/tests/run.sh`（Lua 5.3+）。测试在临时 HOME 中加载实际的两端 Lua 模块，用模拟的输入会话、时钟和按键投递检查 F18/F19 拦截、重复与释放、独立会话、幂等、快速反向切换、丢失回执和焦点变化。测试不向系统发键。错误分支会输出预期的 `[squirrel]` 诊断，每组通过时输出 `PASS`。
+在仓库根目录运行 `./rime/tests/run.sh`（Lua 5.3+）。测试在临时 HOME 中加载实际的两端 Lua 模块，用模拟的输入会话、时钟和按键投递检查按键拦截、单次转发、独立会话、幂等、快速反向切换、丢失回执和焦点变化。测试不向系统发键。错误分支会输出预期的 `[squirrel]` 诊断，每组通过时输出 `PASS`。
 
-在 macOS 上运行 `swift rime/tests/live.swift` 可验证已加载的配置。测试会短暂打开独立文本框，通过外部调用 URL 检查组词选字、西文直接上屏、重复请求、修饰键标记以及组词中切入临时西文后回到中文的行为。失去焦点或收到外部字符键时会中止。这个测试覆盖 URL 到实际输入的路径，实体 ⌘ 经 Karabiner 到 Hammerspoon 的按键路径可按上面的分层排查方法验证。
+在 macOS 上运行 `swift rime/tests/live.swift`。测试先向独立输入框的输入上下文投递 F18、F19，绕过全局按键监听，检查原生定向切换、重复按键和组词保留。再通过 URL 检查自动化切换、修饰键标记及提交后保持西文的行为。失去焦点或收到外部字符键时会中止。测试不经过实体 ⌘ 和 Karabiner。

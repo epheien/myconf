@@ -12,7 +12,7 @@ end
 rime_api = { get_user_data_dir = function() return dir end }
 dofile('rime/rime.lua')
 
-local fault, shifts = nil, 0
+local fault, modeKeys = nil, 0
 function KeyEvent(name) return name end
 
 package.path = 'macos/hammerspoon/?.lua;' .. package.path
@@ -25,19 +25,11 @@ local function session(english)
     return self.english
   end
   local env = { engine = { context = ctx } }
-  -- 模拟 Rime 的 ascii_composer，只在一对左 Shift 事件后切换。
+  -- 只允许用原生功能键定向设置模式，不借用 Shift、Control 或 Option。
   function env.engine:process_key(key)
-    if key == 'Release+Control_L' then
-      self.modifierDown = false
-    elseif key == 'Shift+Shift_L' then
-      assert(not self.shiftDown and not self.modifierDown, 'stale modifier in ascii_composer')
-      self.shiftDown = true
-      shifts = shifts + 1
-    else
-      assert(key == 'Release+Shift_L' and self.shiftDown)
-      self.shiftDown = false
-      if fault ~= 'ignored_shift' then ctx.english = not ctx.english end
-    end
+    assert(key == 'F18' or key == 'F19', 'unexpected mode key')
+    modeKeys = modeKeys + 1
+    if fault ~= 'ignored_key' then ctx.english = key == 'F18' end
   end
   hs_ime.init(env)
   return env
@@ -52,29 +44,38 @@ assert(deliver(a, 97, true) == 2)
 assert(deliver(a, 0xffe2, true) == 2 and deliver(a, 0xffe2, false) == 2)
 assert(deliver(a, 0xffe1, true) == 2)
 assert(deliver(a, 0xffe1, false) == 2)
-local ctrl = 0xffe4
+local wakeKey = 0xffec
+-- 左右 Control 均不参与切换。
+for _, code in ipairs({ 0xffe3, 0xffe4 }) do
+  assert(deliver(a, code, true) == 2 and deliver(a, code, false) == 2)
+end
+-- 未经转发的实体功能键也要交给原生 key_binder。
+assert(deliver(a, 0xffcf, true) == 2 and deliver(a, 0xffd0, true) == 2)
 write('.request', '1 1 zh 1')
-assert(deliver(a, ctrl, true) == 2 and a.engine.context.english)
+assert(deliver(a, wakeKey, true) == 2 and a.engine.context.english)
 write('.request', '2 ' .. os.time() .. ' zh 0')
-assert(deliver(a, ctrl, true) == 1 and a.engine.context.english)
-assert(deliver(a, ctrl, false) == 1)
+assert(deliver(a, wakeKey, true) == 1 and a.engine.context.english)
+assert(deliver(a, wakeKey, false) == 1)
 os.remove(file .. '.reply')
 write('.request', '3 ' .. os.time() .. ' zh 1')
+for _, code in ipairs({ 0xffe3, 0xffe4 }) do
+  assert(deliver(a, code, true) == 2 and deliver(a, code, false) == 2)
+end
 assert(deliver(a, 0xffe2, true) == 2 and deliver(a, 0xffe2, false) == 2)
 assert(deliver(a, 0xffe1, true) == 2 and deliver(a, 0xffe1, false) == 2)
 assert(not io.open(file .. '.reply') and a.engine.context.english)
-assert(deliver(a, ctrl, false) == 1 and not a.engine.context.english)
-assert(deliver(a, ctrl, true) == 1 and deliver(a, ctrl, false) == 1)
+assert(deliver(a, wakeKey, false) == 1 and not a.engine.context.english)
+assert(deliver(a, wakeKey, true) == 1 and deliver(a, wakeKey, false) == 1)
 -- 重复事件不能把原回执里的 en → zh 覆盖成 zh → zh。
 local first = assert(bridge.receive('3'))
-assert(shifts == 1 and first.before == 'en' and first.mode == 'zh' and first.status == 'ok')
+assert(modeKeys == 1 and first.before == 'en' and first.mode == 'zh' and first.status == 'ok')
 write('.request', '4 ' .. os.time() .. ' en 1')
-assert(deliver(a, ctrl, true) == 1 and a.engine.context.english)
+assert(deliver(a, wakeKey, true) == 1 and a.engine.context.english)
 os.remove(file .. '.request')
 os.remove(file .. '.reply')
-assert(deliver(a, ctrl, false) == 1 and deliver(a, ctrl, false) == 2)
-assert(shifts == 2)
-shifts = 0
+assert(deliver(a, wakeKey, false) == 1 and deliver(a, wakeKey, false) == 2)
+assert(modeKeys == 2)
+modeKeys = 0
 print('PASS manual Shift, expiry, release-only and duplicate delivery')
 
 local clock, pid, secure, flags = 1000, 100, false, {}
@@ -82,18 +83,18 @@ local tick, current = nil, a
 local app = { pid = function() return pid end }
 local source = 'im.rime.inputmethod.Squirrel.Hans'
 local function event(code, down)
-  assert(code == 62, 'Shift must stay inside Rime')
-  -- 复现合成事件残留 Command 的情况。实体修饰键状态仍由 flags 单独控制。
-  local ev = { flags = { cmd = true, alt = true, fn = true } }
+  assert(code == 54, 'only the wake event may reach the app')
+  -- 复现合成事件残留 Option 的情况。实体修饰键状态仍由 flags 单独控制。
+  local ev = { flags = { alt = true, ctrl = true, fn = true } }
   function ev:setFlags(value)
     self.flags = value
     return self
   end
   function ev:post(target)
     assert(target == app)
-    assert(not self.flags.cmd and not self.flags.alt and not self.flags.fn, 'stale event modifiers')
+    assert(not self.flags.alt and not self.flags.ctrl and not self.flags.fn, 'stale event modifiers')
     if down then
-      assert(self.flags.ctrl and not self.flags.shift)
+      assert(self.flags.cmd and not self.flags.shift)
     else
       assert(next(self.flags) == nil, 'release must clear modifiers')
     end
@@ -104,21 +105,20 @@ local function event(code, down)
     if fault == 'drop' then return end
     if fault == 'stale' then write('.reply', '99 1 en en ok'); return end
     local f = assert(io.open(file .. '.request'))
-    local op = assert(f:read('l'):match('^%d+ %d+ (%a+)'))
+    local op = assert(f:read('l'):match('^%d+ %d+ (%w+)'))
     f:close()
     if op ~= 'get' then
-      if fault == 'stuck' and down then current.engine.modifierDown = true end
       if fault == 'switch' then current = b end
       if fault == 'lost_set' then return end
     end
-    assert(deliver(current, ctrl, down) == 1)
+    assert(deliver(current, wakeKey, down) == 1)
     if fault == 'revert' and op ~= 'get' and not down then current.engine.context.english = true end
   end
   return ev
 end
 hs = {
   keycodes = {
-    map = { rightctrl = 62 },
+    map = { rightcmd = 54 },
     currentSourceID = function(value)
       if value then source = value; return true end
       return source
@@ -174,9 +174,9 @@ assert(not inactive and reason == 'inactive' and source == 'other')
 assert(ime.ensureSource())
 assert(ime.getIM() == 'en')
 print('PASS input source selection and non-mutating query')
-ime.toEnIM(); expect('confirmed', 'en'); assert(shifts == 0)
-ime.toZhIM(); expect('confirmed', 'zh'); assert(shifts == 1)
-ime.toZhIM(); expect('confirmed', 'zh'); assert(shifts == 1)
+ime.toEnIM(); expect('confirmed', 'en'); assert(modeKeys == 0)
+ime.toZhIM(); expect('confirmed', 'zh'); assert(modeKeys == 1)
+ime.toZhIM(); expect('confirmed', 'zh'); assert(modeKeys == 1)
 ime.toEnIM(); pump(2); ime.toZhIM(); expect('confirmed', 'zh')
 ime.toEnIM(); expect('confirmed', 'en')
 current = b
@@ -216,35 +216,28 @@ expect('confirmed', 'zh')
 ime.toEnIM(); expect('confirmed', 'en')
 print('PASS reentrant supersession callback')
 
-fault = 'stuck'
-local beforeStuck = shifts
-ime.toZhIM(); expect('confirmed', 'zh')
-ime.toEnIM(); expect('confirmed', 'en')
-assert(shifts == beforeStuck + 2)
-print('PASS stale modifier in Rime cleared before one Shift per change')
-
-local count = shifts
+local count = modeKeys
 local callback
 fault = 'cold'
 ime.toZhIM(function(mode, status, trace)
-  callback = mode == 'zh' and status == 'confirmed' and trace.origin == 'right_command'
-end, 'right_command')
+  callback = mode == 'zh' and status == 'confirmed' and trace.origin == 'url'
+end, 'url')
 ime.onActivate(true)
 local mode, status, target = ime.getIM()
 assert(not mode and status == 'pending' and target == 'zh')
 expect('confirmed', 'zh')
 local steps = ime.diagnostics().last.steps
-assert(callback and shifts == count + 1 and #steps == 4)
-assert(ime.report():find('right_command→zh  read(timeout)  read(#1 en)  set(#1 en→zh)  verify(#1 zh)  confirmed', 1, true))
+assert(callback and modeKeys == count + 1 and #steps == 4)
+assert(ime.report():find('url→zh  read(timeout)  read(#1 en)  set(#1 en→zh)  verify(#1 zh)  confirmed', 1, true))
 assert(steps[1].status == 'timeout' and steps[2].phase == 'read' and steps[1].id ~= steps[2].id)
 assert(steps[3].phase == 'set' and steps[4].phase == 'verify')
 ime.toEnIM(); expect('confirmed', 'en')
-count = shifts
+count = modeKeys
 fault = 'lost_set'; ime.toZhIM(); expect('timeout')
-assert(shifts == count and a.engine.context.english)
-fault = 'ignored_shift'; ime.toZhIM(); expect('mismatch')
-assert(shifts == count + 1 and a.engine.context.english)
-print('PASS retry first probe only, no repeated Shift on timeout')
+assert(modeKeys == count and a.engine.context.english)
+fault = 'ignored_key'; ime.toZhIM(); expect('mismatch')
+assert(modeKeys == count + 1 and a.engine.context.english)
+print('PASS retry first probe only, no repeated mode key on timeout')
 
 fault = 'switch'; ime.toZhIM(); expect('session_changed')
 assert(a.engine.context.english and not b.engine.context.english)
@@ -289,6 +282,8 @@ for _, code in ipairs({ f18, f19 }) do
   flags = code == f18 and { fn = true } or {}
   assert(key(code, down))
   expect('confirmed', code == f18 and 'en' or 'zh')
+  local steps = ime.diagnostics().last.steps
+  assert(#steps == 1 and steps[1].phase == 'key' and steps[1].op == (code == f18 and 'F18' or 'F19'))
   assert(ime.diagnostics().last.origin == (code == f18 and 'left_command' or 'right_command'))
   assert(key(code, down, 1) and key(code, up) and not tick)
 end
@@ -297,12 +292,36 @@ assert(key(f18, down) and key(f18, up) and not tick)
 secure = false
 print('PASS F18/F19 routing, repeat and release suppression, other keys untouched')
 
--- 先发西文请求，回执尚未处理时立刻切回中文，最后一次单按决定结果。
-count = shifts
+assert(not ime.pressKey('F17') and not tick)
+count = modeKeys
 assert(key(f18, down) and key(f18, up))
-pump(2)
-assert(tick and shifts == count + 1 and current.engine.context.english)
+pump(1)  -- 已发出 F18，回执尚未处理。
+assert(tick and modeKeys == count + 1 and current.engine.context.english)
 assert(key(f19, down) and key(f19, up))
 expect('confirmed', 'zh')
-assert(shifts == count + 2 and ime.diagnostics().last.origin == 'right_command')
-print('PASS rapid F18/F19 reversal during an outstanding switch')
+assert(modeKeys == count + 2 and ime.diagnostics().last.origin == 'right_command')
+assert(key(f19, down) and key(f19, up))
+expect('confirmed', 'zh')
+assert(modeKeys == count + 2)
+fault = 'ignored_key'
+assert(key(f18, down) and key(f18, up))
+expect('mismatch')
+assert(modeKeys == count + 3)
+print('PASS single request per key, rapid reversal, no-op and missing native binding')
+
+-- 自动切西文的回执还没处理就换了输入框，手动键要作用于新会话。
+fault = nil
+local oldField, newField = session(false), session(false)
+current = oldField
+superseded = nil
+ime.toEnIM(function(_, status) superseded = status end, 'activation')
+pump(2)
+assert(tick and oldField.engine.context.english)
+current = newField
+assert(key(f18, down) and key(f18, up))
+expect('confirmed', 'en')
+assert(superseded == 'superseded' and newField.engine.context.english)
+local manual = ime.diagnostics().last
+assert(#manual.steps == 1 and manual.steps[1].op == 'F18')
+assert(manual.steps[1].reply.session == newField.session)
+print('PASS manual key targets the current field during an automatic switch')
