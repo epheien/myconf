@@ -261,3 +261,48 @@ flags = { cmd = true }; ime.toZhIM(); expect('busy')
 flags = { fn = true }; ime.toZhIM(); expect('confirmed', 'zh')
 assert(#ime.history() == 10)
 print('PASS stale replies, timeout, focus change, unexpected mode, secure input and modifiers')
+
+-- 经过真实的按键入口和切换控制器，模拟按下、自动重复和释放。
+hs.keycodes.map.f18, hs.keycodes.map.f19 = 79, 80
+hs.eventtap.event.types = { keyDown = 10, keyUp = 11 }
+hs.eventtap.event.properties = { keyboardEventAutorepeat = 8 }
+local intercept
+hs.eventtap.new = function(types, callback)
+  assert(types[1] == 10 and types[2] == 11 and #types == 2)
+  return { start = function(self) intercept = callback; return self end }
+end
+assert(require('mylib/squirrel-keys').start(ime))
+local function key(code, kind, repeated)
+  return intercept({
+    getKeyCode = function() return code end,
+    getType = function() return kind end,
+    getProperty = function(_, field)
+      assert(field == hs.eventtap.event.properties.keyboardEventAutorepeat)
+      return repeated or 0
+    end,
+  })
+end
+local f18, f19 = hs.keycodes.map.f18, hs.keycodes.map.f19
+local down, up = hs.eventtap.event.types.keyDown, hs.eventtap.event.types.keyUp
+assert(not key(0, down) and not key(0, up) and not tick)
+for _, code in ipairs({ f18, f19 }) do
+  flags = code == f18 and { fn = true } or {}
+  assert(key(code, down))
+  expect('confirmed', code == f18 and 'en' or 'zh')
+  assert(ime.diagnostics().last.origin == (code == f18 and 'left_command' or 'right_command'))
+  assert(key(code, down, 1) and key(code, up) and not tick)
+end
+secure = true
+assert(key(f18, down) and key(f18, up) and not tick)
+secure = false
+print('PASS F18/F19 routing, repeat and release suppression, other keys untouched')
+
+-- 先发西文请求，回执尚未处理时立刻切回中文，最后一次单按决定结果。
+count = shifts
+assert(key(f18, down) and key(f18, up))
+pump(2)
+assert(tick and shifts == count + 1 and current.engine.context.english)
+assert(key(f19, down) and key(f19, up))
+expect('confirmed', 'zh')
+assert(shifts == count + 2 and ime.diagnostics().last.origin == 'right_command')
+print('PASS rapid F18/F19 reversal during an outstanding switch')

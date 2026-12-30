@@ -15,14 +15,14 @@
                 },
                 "rules": [
                     {
-                        "description": "Tap left Command for Squirrel English",
+                        "description": "Tap left Command for Squirrel English (F18)",
                         "manipulators": [
                             {
                                 "from": {
                                     "key_code": "left_command",
                                     "modifiers": {
                                         "optional": [
-                                            "any"
+                                            "caps_lock"
                                         ]
                                     }
                                 },
@@ -34,7 +34,7 @@
                                 ],
                                 "to_if_alone": [
                                     {
-                                        "shell_command": "/usr/bin/open -g 'hammerspoon://toEnIM?from=left_command'"
+                                        "key_code": "f18"
                                     }
                                 ],
                                 "type": "basic"
@@ -42,14 +42,14 @@
                         ]
                     },
                     {
-                        "description": "Tap right Command for Squirrel Chinese",
+                        "description": "Tap right Command for Squirrel Chinese (F19)",
                         "manipulators": [
                             {
                                 "from": {
                                     "key_code": "right_command",
                                     "modifiers": {
                                         "optional": [
-                                            "any"
+                                            "caps_lock"
                                         ]
                                     }
                                 },
@@ -61,7 +61,7 @@
                                 ],
                                 "to_if_alone": [
                                     {
-                                        "shell_command": "/usr/bin/open -g 'hammerspoon://toZhIM?from=right_command'"
+                                        "key_code": "f19"
                                     }
                                 ],
                                 "type": "basic"

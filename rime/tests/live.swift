@@ -21,7 +21,7 @@ func finish(_ error: String? = nil) -> Never {
 }
 
 func request(_ english: Bool) {
-    let url = english ? "toEnIM?from=left_command" : "toZhIM?from=right_command"
+    let url = english ? "toEnIM" : "toZhIM"
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     process.arguments = ["-g", "hammerspoon://" + url]

@@ -6,11 +6,13 @@
 
 1. 在 macOS「系统设置 → 键盘 → 文字输入」添加鼠须管简体。从仓库根目录运行 `./rime/setup.sh`，在鼠须管菜单中重新部署。需要带 librime-lua 的鼠须管。
 2. 确认 `~/.hammerspoon` 指向 `macos/hammerspoon`，允许 Hammerspoon 使用辅助功能并设为登录时启动。按 ⌃⌥⌘R 重载。
-3. 将 `macos/karabiner.json` 中单按左、右 Command 的两条规则合入当前 Karabiner 配置，保留本机设备映射。两条规则用 [shell_command](https://karabiner-elements.pqrs.org/docs/json/complex-modifications-manipulator-definition/to/shell-command/) 调用下表的 URL，并带上来源参数 `?from=left_command` 或 `?from=right_command`。组合键仍由原来的 Command 处理。
+3. 将 `macos/karabiner.json` 中单按左、右 Command 的两条规则合入当前 Karabiner 配置，保留本机设备映射。Karabiner 只在单按左、右 ⌘ 松开时分别发出 F18、F19，按下 ⌘ 时若已按住其他修饰键（Caps Lock 除外），或按住 ⌘ 后再按其他键，均保留原组合键行为。
+
+Hammerspoon 通过 `hs.eventtap` 全局拦截 F18、F19 的按下、重复和释放，首次按下就直接调用切换接口。两个功能键专用于切换，带 Fn 也会拦截。此路径不启动 shell 或 `open`。如果 Hammerspoon 退出或系统暂停了监听，功能键可能传给前台应用。
 
 ## 使用
 
-| 操作 | Hammerspoon Lua | 保持当前应用在前台 |
+| 操作 | Hammerspoon Lua | 外部调用（保持当前应用在前台） |
 | --- | --- | --- |
 | 单按左 ⌘，西文 | `MyConf.toEnIM()` | `open -g hammerspoon://toEnIM` |
 | 单按右 ⌘，中文 | `MyConf.toZhIM()` | `open -g hammerspoon://toZhIM` |
@@ -30,7 +32,7 @@
 
 | 位置 | 单独验证 | 如何判断 |
 | --- | --- | --- |
-| Karabiner → `init.lua` | 对比单按 ⌘ 和直接打开切换 URL | 单按应出现 `left_command` 或 `right_command`，直接调用显示 `url`。若只有 URL 生效，检查当前 Karabiner profile 的两条规则。 |
+| Karabiner → `mylib/squirrel-keys.lua` | 查看 `MyConf.imeKeys:isEnabled()` 并对比单按 ⌘ 和直接打开切换 URL | 监听应为 `true`。单按对应 `left_command` 或 `right_command`，外部调用显示 `url`。若只有 URL 生效，检查当前 Karabiner 配置的 F18/F19 映射和系统安全输入状态。 |
 | `mylib/squirrel.lua` | 在目标窗口按 ⌃⌘I | `inactive` 表示未选中鼠须管简体，`secure` 表示系统开启安全输入，`busy` 表示修饰键未释放或等待超时。 |
 | `mylib/squirrel-bridge.lua` | 查看 `hs.inspect(MyConf.ime.history())` 中的步骤和编号 | `read(timeout)` 表示当前请求未收到匹配回执。先确认有输入焦点，再检查方案是否已部署 `lua_processor@hs_ime`。`read` 正常但持续 `set(timeout)` 时，运行下方的实机测试，检查右 Control 是否夹带其他修饰键，前台应用是否收到意外的 Shift。 |
 | `rime.lua` | 比较 `read`、`set`、`verify` 中的会话号与模式 | 同一会话已达目标时只有 `read`。换应用或换会话会报告 `focus_changed` 或 `session_changed`。回读与目标不同会报告 `verify_failed`。 |
@@ -53,6 +55,6 @@ Hammerspoon 只向前台应用投递右 Control，唤起当前输入会话。按
 
 ## 回归测试
 
-在仓库根目录运行 `./rime/tests/run.sh`（Lua 5.3+）。测试在临时 HOME 中加载实际的两端 Lua 模块，用模拟的输入会话、时钟和按键投递检查独立会话、幂等、快速反向切换、丢失回执和焦点变化。测试不向系统发键。错误分支会输出预期的 `[squirrel]` 诊断，每组通过时输出 `PASS`。
+在仓库根目录运行 `./rime/tests/run.sh`（Lua 5.3+）。测试在临时 HOME 中加载实际的两端 Lua 模块，用模拟的输入会话、时钟和按键投递检查 F18/F19 拦截、重复与释放、独立会话、幂等、快速反向切换、丢失回执和焦点变化。测试不向系统发键。错误分支会输出预期的 `[squirrel]` 诊断，每组通过时输出 `PASS`。
 
-在 macOS 上运行 `swift rime/tests/live.swift` 可验证已加载的配置。测试会短暂打开独立文本框，按 Karabiner 规则中的 URL 检查组词选字、西文直接上屏、重复请求、修饰键标记以及组词中切入临时西文后回到中文的行为。失去焦点或收到外部字符键时会中止。这个测试覆盖 URL 到实际输入的路径，实体 ⌘ 到 Karabiner 的映射可按上面的分层排查方法验证。
+在 macOS 上运行 `swift rime/tests/live.swift` 可验证已加载的配置。测试会短暂打开独立文本框，通过外部调用 URL 检查组词选字、西文直接上屏、重复请求、修饰键标记以及组词中切入临时西文后回到中文的行为。失去焦点或收到外部字符键时会中止。这个测试覆盖 URL 到实际输入的路径，实体 ⌘ 经 Karabiner 到 Hammerspoon 的按键路径可按上面的分层排查方法验证。

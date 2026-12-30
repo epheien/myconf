@@ -135,15 +135,15 @@ end):start()
 local front = hs.application.frontmostApplication()
 onActivate(front and front:name(), true)
 
--- 单按 Command 由 Karabiner 直接打开 URL。Vim 等原有调用无需带参数。
-hs.urlevent.bind('toEnIM', function(_, params)
-  M.toEnIM(nil, params.from == 'left_command' and 'left_command' or 'url')
-end)
-hs.urlevent.bind('toZhIM', function(_, params)
-  M.toZhIM(nil, params.from == 'right_command' and 'right_command' or 'url')
-end)
+-- 全局接收 Karabiner 的单按信号，不随应用的编辑快捷键一起禁用。
+M.imeKeys = require('mylib/squirrel-keys').start(squirrel)
+
+-- URL 只供 Vim 等外部调用。
+hs.urlevent.bind('toEnIM', function() M.toEnIM(nil, 'url') end)
+hs.urlevent.bind('toZhIM', function() M.toZhIM(nil, 'url') end)
 hs.urlevent.bind('getIM', function() hs.alert.show(squirrel.describe()) end)
 hs.urlevent.bind('imeDebug', function()
+  print('F18/F19 eventtap', M.imeKeys:isEnabled())
   print(squirrel.report())
   hs.openConsole()
 end)
