@@ -15,7 +15,7 @@
                 },
                 "rules": [
                     {
-                        "description": "Press left_command alone produces F18",
+                        "description": "Tap left Command for Squirrel English",
                         "manipulators": [
                             {
                                 "from": {
@@ -34,7 +34,7 @@
                                 ],
                                 "to_if_alone": [
                                     {
-                                        "key_code": "f18"
+                                        "shell_command": "/usr/bin/open -g 'hammerspoon://toEnIM?from=left_command'"
                                     }
                                 ],
                                 "type": "basic"
@@ -42,7 +42,7 @@
                         ]
                     },
                     {
-                        "description": "Press right_command alone produces F19",
+                        "description": "Tap right Command for Squirrel Chinese",
                         "manipulators": [
                             {
                                 "from": {
@@ -61,7 +61,7 @@
                                 ],
                                 "to_if_alone": [
                                     {
-                                        "key_code": "f19"
+                                        "shell_command": "/usr/bin/open -g 'hammerspoon://toZhIM?from=right_command'"
                                     }
                                 ],
                                 "type": "basic"

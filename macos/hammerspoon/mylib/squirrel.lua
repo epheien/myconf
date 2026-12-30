@@ -1,63 +1,194 @@
--- 与 ~/Library/Rime/rime.lua 配对。macOS 输入源和 Rime 的 ascii_mode 是两层状态。
+local bridge = require('mylib/squirrel-bridge')
 local M = {}
 local source = 'im.rime.inputmethod.Squirrel.Hans'
-local base = os.getenv('HOME') .. '/Library/Rime/.hs-ime'
-local request, state = base .. '.request', base .. '.state'
+local pending
+local history = {}
+local now = hs.timer.absoluteTime
+local ms = 1000000
 
-local function readMode(path)
-  local f = io.open(path, 'r')
-  if not f then return end
-  local value = f:read(8)
-  f:close()
-  if value == 'en' or value == 'zh' then return value end
-end
-
--- 在 Rime 处理下一个按键之前，第三个返回值是待应用的目标。
-function M.getIM()
-  if hs.keycodes.currentSourceID() ~= source then return nil, 'inactive' end
-  local target = readMode(request) or readMode(request .. '.processing')
-  if target then return nil, 'pending', target end
-  local mode = readMode(state)
-  if not mode then return nil, 'unknown' end
-  return mode, 'confirmed'
-end
-
-function M.describe()
-  local mode, status, target = M.getIM()
-  local label = { en = '英文', zh = '中文' }
-  if mode then return '鼠须管 · ' .. label[mode] end
-  if status == 'pending' then return '鼠须管 · 待切换为' .. label[target] end
-  if status == 'inactive' then return hs.keycodes.currentSourceID() or '未知输入源' end
-  return '鼠须管 · 等待输入'
-end
-
+-- 输入源和焦点。查询不切换系统输入源，设置时才选中鼠须管。
 function M.ensureSource()
   if hs.keycodes.currentSourceID() == source then return true end
   if hs.eventtap.isSecureInputEnabled() then return false end
   return hs.keycodes.currentSourceID(source)
 end
 
--- 所有入口都只提交目标模式，避免向前台程序注入按键。
-local function setMode(mode)
-  if not M.ensureSource() then return false, 'inactive' end
-  if M.getIM() == mode then return true end
-  local tmp = request .. '.tmp'
-  local f, err = io.open(tmp, 'w')
-  if not f then return false, err end
-  local ok, why = f:write(mode)
-  local closed, closeErr = f:close()
-  if not (ok and closed) then return false, why or closeErr end
-  local sent, reason = os.rename(tmp, request)
-  if not sent then return false, reason end
+local function currentApp(pid)
+  if hs.eventtap.isSecureInputEnabled() then return nil, 'secure' end
+  if hs.keycodes.currentSourceID() ~= source then return nil, 'inactive' end
+  local app = hs.application.frontmostApplication()
+  if not app or (pid and app:pid() ~= pid) then return nil, 'focus_changed' end
+  return app
+end
+
+local function busy()
+  local f = hs.eventtap.checkKeyboardModifiers()
+  -- 功能键释放后仍可能带有 fn 标志。
+  return f.cmd or f.alt or f.ctrl or f.shift
+end
+
+-- 最近十次操作只供诊断，切换决策不读取历史。
+function M.diagnostics()
+  return { source = hs.keycodes.currentSourceID(), pending = pending and pending.trace, last = history[#history] }
+end
+
+function M.history() return history end
+
+-- 控制台每行对应一次操作。原始编号和回执保留在 history() 里。
+function M.report()
+  local lines = { 'source ' .. tostring(hs.keycodes.currentSourceID()) }
+  local function append(t)
+    local items = { t.time, tostring(t.pid or '-'), t.origin .. '→' .. t.target }
+    for _, step in ipairs(t.steps) do
+      local r = step.reply
+      local value = step.status or step.origin or '…'
+      if r then
+        value = '#' .. r.session .. ' ' .. r.before
+        if r.before ~= r.mode then value = value .. '→' .. r.mode end
+      end
+      table.insert(items, step.phase .. '(' .. value .. ')')
+    end
+    table.insert(items, t.status or 'pending')
+    if t.ms then table.insert(items, t.ms .. 'ms') end
+    table.insert(lines, table.concat(items, '  '))
+  end
+  for _, t in ipairs(history) do append(t) end
+  if pending then append(pending.trace) end
+  return table.concat(lines, '\n')
+end
+
+local function record(trace, mode, reason)
+  trace.mode, trace.status = mode, reason
+  history[#history + 1] = trace
+  if #history > 10 then table.remove(history, 1) end
+end
+
+local function stopRequest(p, mode, reason)
+  p.timer:stop()
+  bridge.clear(p.id)
+  pending = nil
+  p.trace.ms = (now() - p.started) // ms
+  record(p.trace, mode, reason)
+  if not mode and reason ~= 'superseded' then print('[squirrel]', p.trace.origin, p.phase, reason) end
+end
+
+local function finish(p, mode, reason)
+  stopRequest(p, mode, reason)
+  if p.callback then p.callback(mode, reason, p.trace) end
+end
+
+local function send(p, app)
+  local op = p.phase == 'set' and p.target or 'get'
+  local id, err = bridge.send(app, op, p.session)
+  if not id then return finish(p, nil, err) end
+  p.id, p.deadline = id, now() + 200 * ms
+  p.step = { phase = p.phase, id = id, op = op }
+  table.insert(p.trace.steps, p.step)
+end
+
+-- 读、按需设置、回读。只接受当前操作、当前应用、同一 Rime 会话的回复。
+local function advance()
+  local p = pending
+  if not p then return end
+  local app, err = currentApp(p.pid)
+  if not app then return finish(p, nil, err) end
+  if p.id then
+    local result, failure = bridge.receive(p.id)
+    if failure then return finish(p, nil, failure) end
+    if not result then
+      if now() < p.deadline then return end
+      p.step.status = 'timeout'
+      -- 新窗口第一次探测时可能还没有输入焦点。只补一次初读，不重发 Shift。
+      if p.phase ~= 'read' or p.retried then return finish(p, nil, 'timeout') end
+      bridge.clear(p.id)
+      p.id, p.retried = nil, true
+      return
+    end
+    bridge.clear(p.id)
+    p.id = nil
+    p.step.reply = result
+    if result.status ~= 'ok' then return finish(p, nil, result.status) end
+    if p.session and p.session ~= result.session then return finish(p, nil, 'session_changed') end
+    p.session = result.session
+    if p.phase == 'set' then
+      p.sent, p.phase = p.step.op, 'verify'
+    elseif result.mode == p.target then
+      return finish(p, result.mode, 'confirmed')
+    elseif p.phase == 'verify' and p.sent == p.target then
+      return finish(p, nil, 'verify_failed')
+    else
+      p.phase = 'set'
+    end
+  end
+  if now() - p.started >= 850 * ms then return finish(p, nil, 'busy') end
+  if not busy() then send(p, app) end
+end
+
+local function setMode(target, callback, origin)
+  local trace = { time = os.date('%H:%M:%S'), origin = origin or 'lua', target = target, steps = {} }
+  M.ensureSource()
+  local app, err = currentApp()
+  if not app then
+    record(trace, nil, err)
+    return false, err
+  end
+  trace.pid = app:pid()
+  local previous = pending
+  if previous and previous.pid == trace.pid then
+    if origin == 'activation' then return true end
+    -- 已经投递的 Shift 不能撤回，等待其回执后再按最新目标回读。
+    if previous.phase == 'set' and previous.id then
+      local old = previous.callback
+      local t = previous.trace
+      table.insert(t.steps, { phase = 'superseded', origin = t.origin, target = t.target })
+      t.origin, t.target = trace.origin, target
+      previous.target, previous.callback = target, callback
+      if old then old(nil, 'superseded') end
+      return true
+    end
+  end
+  -- 同一应用也可能换了输入框。新请求不能用上次初读或回读的结果确认。
+  if previous then stopRequest(previous, nil, previous.pid == trace.pid and 'superseded' or 'focus_changed') end
+  pending = { target = target, pid = trace.pid, started = now(), phase = 'read', callback = callback, trace = trace }
+  pending.timer = hs.timer.doEvery(0.005, advance)
+  -- 回调可能再次请求切换，先完成新旧定时器的交接。
+  if previous and previous.callback then previous.callback(nil, previous.trace.status, previous.trace) end
   return true
 end
 
-function M.toEnIM() return setMode('en') end
-function M.toZhIM() return setMode('zh') end
-
+function M.toEnIM(callback, origin) return setMode('en', callback, origin) end
+function M.toZhIM(callback, origin) return setMode('zh', callback, origin) end
 function M.onActivate(english)
-  if english then return M.toEnIM() end
+  if english then return setMode('en', nil, 'activation') end
   return M.ensureSource()
+end
+
+-- 仅供显式查询使用。无焦点或未收到新回执时绝不回退到历史状态。
+function M.getIM()
+  if pending then return nil, 'pending', pending.target end
+  local app, err = currentApp()
+  if not app then return nil, err end
+  if busy() then return nil, 'busy' end
+  local id, failure = bridge.send(app, 'get')
+  if not id then return nil, failure end
+  local deadline = now() + 60 * ms
+  local result
+  repeat
+    hs.timer.usleep(1000)
+    result, failure = bridge.receive(id)
+  until result or failure or now() >= deadline
+  bridge.clear(id)
+  if not result then return nil, failure or 'timeout' end
+  local active, reason = currentApp(app:pid())
+  if not active then return nil, reason end
+  if result.status ~= 'ok' then return nil, result.status end
+  return result.mode, 'confirmed', nil, result.session
+end
+
+function M.describe()
+  local mode, status, _, session = M.getIM()
+  if not mode then return '鼠须管 · ' .. status end
+  return ('鼠须管 · %s  #%s'):format(mode == 'en' and '西文' or '中文', session)
 end
 
 return M

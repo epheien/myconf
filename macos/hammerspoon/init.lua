@@ -2,6 +2,7 @@
 
 local M = {}
 local squirrel = require('mylib/squirrel')
+M.ime = squirrel
 M.getIM = squirrel.getIM
 M.toEnIM = squirrel.toEnIM
 M.toZhIM = squirrel.toZhIM
@@ -13,6 +14,7 @@ M.toZhIM = squirrel.toZhIM
 -- ctrl+cmd+i 显示当前窗口的信息
 hs.hotkey.bind({ 'cmd', 'ctrl' }, 'i', nil, function()
   local win = hs.window.focusedWindow()
+  if not win then return end
   local appName = win:application():name()
   local bundleID = win:application():bundleID()
   local f = win:frame()
@@ -25,7 +27,15 @@ hs.hotkey.bind({ 'cmd', 'ctrl' }, 'i', nil, function()
     screen,
     seconds
   )
-  hs.alert.show(squirrel.describe(), {}, screen, seconds)
+  -- 等触发查询的修饰键释放，避免干扰输入法探测。
+  local deadline = hs.timer.absoluteTime() + 1000000000
+  hs.timer.waitUntil(function()
+    if hs.timer.absoluteTime() >= deadline then return true end
+    local flags = hs.eventtap.checkKeyboardModifiers()
+    return not flags.ctrl and not flags.cmd
+  end, function()
+    if hs.window.focusedWindow() == win then hs.alert.show(squirrel.describe(), {}, screen, seconds) end
+  end, 0.05)
 end)
 
 M.keyBinds = {}
@@ -125,12 +135,18 @@ end):start()
 local front = hs.application.frontmostApplication()
 onActivate(front and front:name(), true)
 
--- Karabiner 将单按左、右 Command 分别映射为 F18、F19。
-hs.hotkey.bind({}, hs.keycodes.map['f18'], nil, M.toEnIM)
-hs.hotkey.bind({}, hs.keycodes.map['f19'], nil, M.toZhIM)
-hs.urlevent.bind('toEnIM', M.toEnIM)
-hs.urlevent.bind('toZhIM', M.toZhIM)
+-- 单按 Command 由 Karabiner 直接打开 URL。Vim 等原有调用无需带参数。
+hs.urlevent.bind('toEnIM', function(_, params)
+  M.toEnIM(nil, params.from == 'left_command' and 'left_command' or 'url')
+end)
+hs.urlevent.bind('toZhIM', function(_, params)
+  M.toZhIM(nil, params.from == 'right_command' and 'right_command' or 'url')
+end)
 hs.urlevent.bind('getIM', function() hs.alert.show(squirrel.describe()) end)
+hs.urlevent.bind('imeDebug', function()
+  print(squirrel.report())
+  hs.openConsole()
+end)
 
 local function resizeWindow(op, width, height)
   local win = hs.window.focusedWindow()
@@ -199,7 +215,7 @@ M.pasteboardWatcher = hs.pasteboard.watcher
   .new(function(str)
     --print('clipboard changed: ', string.format('"%s"', str))
     if str == 'toEnIM()' then
-      M.toEnIM()
+      M.toEnIM(nil, 'osc52')
       -- 恢复为之前的内容; 会再次进入这个函数
       hs.pasteboard.setContents(M.lastClipboardContent)
       return
