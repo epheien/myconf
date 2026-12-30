@@ -284,36 +284,6 @@ hs.urlevent.bind('openNewWindow', function(eventName, params)
   end
 end)
 
--- 使用 eventtap 监听按键, 部分修正 ghostty 在中文输入法下 alt 快捷键不能使用的问题
--- 主要用于 nvim 环境
-M.inputSwitchTap = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, function(event)
-  local keyCode = event:getKeyCode()
-  local flags = event:getFlags()
-
-  -- stylua: ignore
-  local targetKeys = {
-    [4] = true,   -- h
-    [38] = true,  -- j
-    [40] = true,  -- k
-    [37] = true,  -- l
-  }
-
-  -- 检查是否是 alt + h 或 alt + l
-  if targetKeys[keyCode] and flags:containExactly({ 'alt' }) then
-    if hs.application.frontmostApplication():name() == 'Ghostty' then
-      if hs.keycodes.currentSourceID() ~= 'com.apple.keylayout.ABC' then
-        hs.keycodes.currentSourceID('com.apple.keylayout.ABC')
-      end
-      -- 返回 false 放行按键
-      return false
-    end
-  end
-
-  return false
-end)
-
-M.inputSwitchTap:start()
-
 -- @ 支持 ssh 环境下的 nvim 通过 osc52 剪切板触发切换输入法
 M.lastClipboardContent = ''
 M.pasteboardWatcher = hs.pasteboard.watcher
