@@ -21,6 +21,17 @@ local function currentApp(pid)
   return app
 end
 
+-- 色条只接收当前应用的实际回执。显示异常不能中断切换或用户回调。
+local modeListener
+function M.onMode(fn) modeListener = fn end
+function M.isActive() return currentApp() ~= nil end
+
+local function observed(mode, session)
+  if not modeListener then return end
+  local ok, err = pcall(modeListener, mode, session)
+  if not ok then print('[squirrel] indicator', err) end
+end
+
 local function busy()
   local f = hs.eventtap.checkKeyboardModifiers()
   -- 功能键释放后仍可能带有 fn 标志。
@@ -67,6 +78,7 @@ local function stopRequest(p, mode, reason)
   p.timer:stop()
   bridge.clear(p.id)
   pending = nil
+  if p.phase == 'observe' then return end
   p.trace.ms = (now() - p.started) // ms
   record(p.trace, mode, reason)
   if not mode and reason ~= 'superseded' then print('[squirrel]', p.trace.origin, p.phase, reason) end
@@ -74,6 +86,7 @@ end
 
 local function finish(p, mode, reason)
   stopRequest(p, mode, reason)
+  if mode and not p.lostFocus then observed(mode, p.session) end
   if p.callback then p.callback(mode, reason, p.trace) end
 end
 
@@ -110,7 +123,9 @@ local function advance()
     if result.status ~= 'ok' then return finish(p, nil, result.status) end
     if p.session and p.session ~= result.session then return finish(p, nil, 'session_changed') end
     p.session = result.session
-    if p.key then
+    if p.phase == 'observe' then
+      return finish(p, result.mode, 'confirmed')
+    elseif p.key then
       -- 手动按键只有一次请求，直接核对处理该键的当前会话回执。
       if result.mode ~= p.target then return finish(p, nil, 'mismatch') end
       return finish(p, result.mode, 'confirmed')
@@ -139,7 +154,7 @@ local function setMode(target, callback, origin, key)
   trace.pid = app:pid()
   local previous = pending
   if previous and previous.pid == trace.pid then
-    if origin == 'activation' then return true end
+    if origin == 'activation' and previous.phase ~= 'observe' then return true end
     -- 自动化请求可合并。手动键必须发给当前输入框，不能沿用旧会话的回读。
     if not key and previous.phase == 'set' and previous.id then
       local old = previous.callback
@@ -176,8 +191,29 @@ function M.onActivate(english)
   return M.ensureSource()
 end
 
+-- 焦点变化后只读一次，不轮询键盘，不占用切换历史。显式操作始终优先。
+function M.invalidateFocus()
+  if not pending then return end
+  if pending.phase == 'observe' then
+    stopRequest(pending, nil, 'superseded')
+  else
+    pending.lostFocus = true
+  end
+end
+
+function M.refreshMode()
+  if pending then return false end
+  local app = currentApp()
+  if not app then return end
+  local trace = { time = os.date('%H:%M:%S'), pid = app:pid(), origin = 'focus', target = 'get', steps = {} }
+  pending = { pid = trace.pid, started = now(), phase = 'observe', trace = trace }
+  pending.timer = hs.timer.doEvery(0.005, advance)
+  return true
+end
+
 -- 仅供显式查询使用。无焦点或未收到新回执时绝不回退到历史状态。
 function M.getIM()
+  if pending and pending.phase == 'observe' then stopRequest(pending, nil, 'superseded') end
   if pending then return nil, 'pending', pending.target end
   local app, err = currentApp()
   if not app then return nil, err end
@@ -195,6 +231,7 @@ function M.getIM()
   local active, reason = currentApp(app:pid())
   if not active then return nil, reason end
   if result.status ~= 'ok' then return nil, result.status end
+  observed(result.mode, result.session)
   return result.mode, 'confirmed', nil, result.session
 end
 

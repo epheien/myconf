@@ -25,6 +25,12 @@
 
 切换时由鼠须管提供原生反馈。Hammerspoon 仅在主动查询时显示模式和会话号。Vim 的 URL 和 SSH 下的 OSC 52 剪贴板指令 `toEnIM()` 继续可用。手动按 Shift 仍走鼠须管的原配置。
 
+### 中文状态色条
+
+鼠须管简体处于中文模式时，每块屏幕顶端显示一条红色半透明色条，鼠标可穿透。西文、其他输入源或新焦点尚未确认模式时隐藏。可在 `macos/hammerspoon/mylib/squirrel-edge.lua` 顶部调整高度（默认 5 pt）和颜色（默认 `#FE0000`，不透明度 40%）。
+
+单按 ⌘ 或调用切换接口时，色条读取鼠须管的实际回执。手动 Shift 切换、临时西文提交等变化由 Rime 的 `ascii_mode` 通知同步。切换应用、窗口或输入框时先清除旧色条，焦点稳定后发一次只读查询。切换请求优先于这次查询。若新模式先于旧回执到达，色条保留最新模式。锁屏或屏幕休眠时暂停查询，唤醒且解锁后再恢复。
+
 ## 分层排查
 
 先在有光标的窗口里单按右 ⌘，输入 `ni` 并按空格选字。再单按左 ⌘ 输入 `ab`。可按 ⌃⌘I 查询当前会话。排查切换时先在目标窗口触发请求再打开 `imeDebug`，控制台有自己的会话。
@@ -37,6 +43,7 @@
 | 位置 | 单独验证 | 如何判断 |
 | --- | --- | --- |
 | Karabiner → `mylib/squirrel-keys.lua` | 检查 `MyConf.imeKeys:isEnabled()`、当前 Karabiner 配置和 `imeDebug` | 监听应为 `true`。单按应显示 `left_command` 或 `right_command`。原始键名见 `MyConf.ime.history()` 中的 `steps[].op`。 |
+| `mylib/squirrel-edge.lua` | 查看 `imeDebug` 中的 `Rime edge` 或 `MyConf.imeEdge.status()` | `mode` 和 `session` 是色条当前采用的模式和会话号，`screens` 是绘制色条的屏幕数。手动 Shift 后可对照 `~/Library/Rime/.hs-ime.mode`。 |
 | `key_binder` | 检查编译后的 `build/luna_pinyin_simp.schema.yaml` 或执行下方实机测试 | 回执为 `mismatch` 时检查 F18、F19 的绑定和处理器顺序。 |
 | `mylib/squirrel.lua` | 在目标窗口按 ⌃⌘I | `inactive` 表示未选中鼠须管简体，`secure` 表示系统开启安全输入，`busy` 表示修饰键未释放或等待超时。 |
 | `mylib/squirrel-bridge.lua` | 查看 `hs.inspect(MyConf.ime.history())` 中的步骤和编号 | `read(timeout)` 表示当前请求未收到匹配回执。先确认有输入焦点，再检查方案是否已部署 `lua_processor@hs_ime`。`read` 正常但持续 `set(timeout)` 时，运行下方的实机测试，检查右 Command 是否夹带其他修饰键，前台应用是否收到意外的 Shift。 |
@@ -56,10 +63,12 @@
 
 **组词中按左 ⌘ 会保留未提交的拼音。** 例如输入 `ni` 后单按左 ⌘，再输入 `a` 并回车，提交 `nia` 后保持西文。自动化切换到西文也有相同行为。手动左 Shift 仍使用 `inline_ascii`，提交后自动回到中文。右 Shift 仍使用 `commit_text`。
 
-两端通过 `~/Library/Rime/.hs-ime.request` 和 `.hs-ime.reply` 交换临时消息，按编号匹配并清理。请求字段依次为编号、Unix 秒、操作（`get/en/zh/F18/F19`）、会话号（初读和按键请求为 0），回执为编号、会话号、原模式、实际模式、处理状态。普通字符键不访问文件。
+两端通过 `~/Library/Rime/.hs-ime.request` 和 `.hs-ime.reply` 交换临时消息，按编号匹配并清理。请求字段依次为编号、Unix 秒、操作（`get/en/zh/F18/F19`）、会话号（初读和按键请求为 0），回执为编号、会话号、原模式、实际模式、处理状态。
+
+Rime 仅在收到不同会话的首个按键或当前会话模式变化时更新 `.hs-ime.mode`，字段依次为变化序号、会话号和模式。文件不含输入内容。同一会话中的普通字符键不读写状态文件。
 
 ## 回归测试
 
-在仓库根目录运行 `./rime/tests/run.sh`（Lua 5.3+）。测试在临时 HOME 中加载实际的两端 Lua 模块，用模拟的输入会话、时钟和按键投递检查按键拦截、单次转发、独立会话、幂等、快速反向切换、丢失回执和焦点变化。测试不向系统发键。错误分支会输出预期的 `[squirrel]` 诊断，每组通过时输出 `PASS`。
+在仓库根目录运行 `./rime/tests/run.sh`（Lua 5.3+）。测试在临时 HOME 中加载实际的两端 Lua 模块，用模拟的输入会话、时钟和按键投递检查按键拦截、单次转发、独立会话、幂等、快速反向切换、丢失回执和焦点变化。另用模拟画布验证色条显隐、多屏布局、锁屏与输入源变化。测试不向系统发键。错误分支会输出预期的 `[squirrel]` 诊断，每组通过时输出 `PASS`。
 
 在 macOS 上运行 `swift rime/tests/live.swift`。测试先向独立输入框的输入上下文投递 F18、F19，绕过全局按键监听，检查原生定向切换、重复按键和组词保留。再通过 URL 检查自动化切换、修饰键标记及提交后保持西文的行为。失去焦点或收到外部字符键时会中止。测试不经过实体 ⌘ 和 Karabiner。

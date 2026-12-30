@@ -11,6 +11,19 @@ local function read(path)
   return value
 end
 
+-- 只监听原子替换的状态文件，避免请求和回执等无关写入延迟通知。
+local state = base .. '.mode'
+function B.watchMode(changed)
+  return hs.pathwatcher.new(state, function() changed() end):start()
+end
+
+function B.modeSnapshot()
+  local line = read(state)
+  local session, mode = (line or ''):match('^%d+ (%d+) (%a+)$')
+  if session == '0' or (mode ~= 'en' and mode ~= 'zh') then return end
+  return line, mode, session
+end
+
 function B.send(app, op, session)
   -- 只有查询和两个专用功能键能直接作用于当前输入会话。
   if op ~= 'get' and op ~= 'F18' and op ~= 'F19' and (not session or session == '0') then

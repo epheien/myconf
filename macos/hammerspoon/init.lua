@@ -116,12 +116,20 @@ for _, app in pairs(keyBindExcludeApps) do
   M.keyBindExcludeAppsDict[app] = true
 end
 
+-- 色条不可用时照常注册切换按键，避免 F18/F19 泄漏给终端。
+local ok, edge = pcall(function() return require('mylib/squirrel-edge').start(squirrel) end)
+if ok then M.imeEdge = edge else print('[squirrel-edge]', edge) end
+
 local function onActivate(appName, startup)
   local english = M.keyBindExcludeAppsDict[appName]
   if english then
     disableKeyBind()
   else
     enableKeyBind()
+  end
+  if M.imeEdge then
+    local focused, err = pcall(M.imeEdge.focusChanged)
+    if not focused then print('[squirrel-edge]', err) end
   end
   squirrel.onActivate(startup or english)
 end
@@ -144,6 +152,7 @@ hs.urlevent.bind('toZhIM', function() M.toZhIM(nil, 'url') end)
 hs.urlevent.bind('getIM', function() hs.alert.show(squirrel.describe()) end)
 hs.urlevent.bind('imeDebug', function()
   print('F18/F19 eventtap', M.imeKeys:isEnabled())
+  print('Rime edge', M.imeEdge and hs.inspect(M.imeEdge.status()) or 'unavailable')
   print(squirrel.report())
   hs.openConsole()
 end)

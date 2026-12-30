@@ -16,26 +16,55 @@ local function readRequest()
   return id, op, session
 end
 
-local function reply(id, session, before, after, status)
-  local tmp = base .. '.reply.tmp'
+local function publish(suffix, fields)
+  local path, tmp = base .. suffix, base .. suffix .. '.tmp'
   local file = io.open(tmp, 'w')
   if not file then return end
-  local ok = file:write(table.concat({ id, session, before, after, status }, ' '))
-  if file:close() and ok then os.rename(tmp, base .. '.reply') end
+  local ok = file:write(table.concat(fields, ' '))
+  if not file:close() or not ok or not os.rename(tmp, path) then os.remove(tmp) end
+end
+
+local function reply(id, session, before, after, status)
+  publish('.reply', { id, session, before, after, status })
 end
 
 local function mode(ctx)
   return ctx:get_option('ascii_mode') and 'en' or 'zh'
 end
 
+-- 只在会话或实际中英模式变化时通知色条。普通按键不读写状态文件。
+local activeSession, lastMode, revision = nil, nil, 0
+local function notify(session, ctx)
+  local value = mode(ctx)
+  if activeSession == session and lastMode == value then return end
+  activeSession, lastMode = session, value
+  revision = revision + 1
+  publish('.mode', { revision, session, value })
+end
+
 hs_ime = {}
 
 function hs_ime.init(env)
   nextSession = nextSession + 1
-  env.session = tostring(nextSession)
+  local session = tostring(nextSession)
+  env.session = session
+  env.modeObserver = env.engine.context.option_update_notifier:connect(function(ctx, option)
+    if option == 'ascii_mode' and activeSession == session then notify(session, ctx) end
+  end)
+end
+
+function hs_ime.fini(env)
+  env.modeObserver:disconnect()
+  if activeSession == env.session then
+    activeSession = nil
+    os.remove(base .. '.mode')
+  end
 end
 
 function hs_ime.func(key, env)
+  if activeSession ~= env.session then
+    notify(env.session, env.engine.context)
+  end
   if key.keycode ~= wakeKey then return 2 end
   local id, op, session = readRequest()
   if not id then

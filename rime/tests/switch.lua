@@ -24,12 +24,22 @@ local function session(english)
     assert(name == 'ascii_mode')
     return self.english
   end
+  ctx.option_update_notifier = {
+    connect = function(_, fn)
+      ctx.notify = fn
+      return { disconnect = function() ctx.notify = nil end }
+    end,
+  }
+  function ctx:setEnglish(value)
+    self.english = value
+    self.notify(self, 'ascii_mode')
+  end
   local env = { engine = { context = ctx } }
   -- 只允许用原生功能键定向设置模式，不借用 Shift、Control 或 Option。
   function env.engine:process_key(key)
     assert(key == 'F18' or key == 'F19', 'unexpected mode key')
     modeKeys = modeKeys + 1
-    if fault ~= 'ignored_key' then ctx.english = key == 'F18' end
+    if fault ~= 'ignored_key' then ctx:setEnglish(key == 'F18') end
   end
   hs_ime.init(env)
   return env
@@ -325,3 +335,141 @@ local manual = ime.diagnostics().last
 assert(#manual.steps == 1 and manual.steps[1].op == 'F18')
 assert(manual.steps[1].reply.session == newField.session)
 print('PASS manual key targets the current field during an automatic switch')
+
+-- 焦点探测不挤占切换历史，不延迟手动按键，不把旧窗口回执交给色条。
+local received
+ime.onMode(function(value, id) received = id .. ' ' .. value end)
+ime.refreshMode(); pump(1)
+assert(ime.report():find('focus→get', 1, true))
+ime.invalidateFocus(); pump()
+assert(not received and not tick)
+ime.refreshMode(); pump()
+assert(received == newField.session .. ' en' and ime.diagnostics().last == manual)
+ime.refreshMode(); pump(1)
+ime.pressKey('F19'); expect('confirmed', 'zh')
+assert(received == newField.session .. ' zh')
+ime.pressKey('F18'); pump(1); ime.invalidateFocus(); expect('confirmed', 'en')
+assert(received == newField.session .. ' zh')
+ime.refreshMode(); pump(1)
+clock = clock + 1000 -- 主动查询必须有独立的单调时钟编号。
+assert(ime.getIM() == 'en' and not tick and received == newField.session .. ' en')
+print('PASS read-only focus refresh, manual priority and stale focus suppression')
+
+local function modeFile()
+  local f = assert(io.open(file .. '.mode'))
+  local line = f:read('a')
+  f:close()
+  return line
+end
+local ctx = newField.engine.context
+local initial = modeFile()
+assert(initial:match(' ' .. newField.session .. ' en$'))
+ctx:setEnglish(true)
+oldField.engine.context:setEnglish(false)
+assert(deliver(newField, 97, true) == 2 and modeFile() == initial)
+ctx:setEnglish(false)
+assert(modeFile():match(' ' .. newField.session .. ' zh$'))
+assert(deliver(oldField, 97, true) == 2)
+hs_ime.fini(newField)
+assert(not ctx.notify and modeFile():match(' ' .. oldField.session .. ' zh$'))
+hs_ime.fini(oldField)
+assert(not io.open(file .. '.mode'))
+print('PASS native option changes, duplicate suppression, session handoff and cleanup')
+
+-- 检查画布本身，避免只有诊断状态正确而屏幕仍显示旧颜色。
+local bars, listeners = {}, {}
+local function watcher(name)
+  return { new = function(fn)
+    listeners[name] = fn
+    return { start = function(self) return self end }
+  end }
+end
+local frames = { { x = 0, y = 0, w = 1512 }, { x = -1920, y = -40, w = 1920 } }
+hs.screen = {
+  watcher = watcher('screen'),
+  allScreens = function()
+    local screens = {}
+    for _, frame in ipairs(frames) do
+      screens[#screens + 1] = { fullFrame = function() return frame end }
+    end
+    return screens
+  end,
+}
+hs.canvas = { new = function(frame)
+  local bar = { frame = frame }
+  function bar:level(level) assert(level == 'overlay'); return self end
+  function bar:behavior() return self end
+  function bar:clickActivating(activate) assert(not activate) end
+  function bar:show() self.visible = true end
+  function bar:hide() self.visible = false end
+  function bar:delete() self.deleted = true end
+  bars[#bars + 1] = bar
+  return bar
+end }
+hs.pathwatcher = { new = function(path, fn)
+  assert(path == file .. '.mode')
+  return watcher('mode').new(fn)
+end }
+hs.keycodes.inputSourceChanged = function(fn) listeners.source = fn end
+hs.timer.delayed = { new = function(_, fn)
+  return {
+    start = function() listeners.refresh = fn end,
+    stop = function() listeners.refresh = nil end,
+  }
+end }
+local power = watcher('power')
+power.screensDidLock, power.screensDidUnlock = 1, 2
+power.screensDidSleep, power.screensDidWake = 3, 4
+hs.caffeinate = { watcher = power }
+local edge = require('mylib/squirrel-edge').start(ime)
+current = a
+a.engine.context:setEnglish(false)
+edge.focusChanged()
+listeners.refresh(); pump()
+assert(edge.status().screens == 2 and bars[1].visible and bars[2].visible)
+local rect, fill = bars[2].frame, bars[2][1].fillColor
+assert(rect.x == -1920 and rect.y == -40 and rect.w == 1920 and rect.h == 5)
+assert(fill.red > 0.99 and fill.green == 0 and fill.blue == 0 and fill.alpha == 0.4)
+a.engine.context:setEnglish(true); listeners.mode()
+assert(edge.status().mode == 'en' and not bars[1].visible and not bars[2].visible)
+ime.pressKey('F19'); expect('confirmed', 'zh')
+assert(bars[1].visible and edge.status().session == a.session)
+edge.focusChanged(); listeners.mode()
+assert(not bars[1].visible and not edge.status().mode, 'stale file after focus change')
+listeners.refresh(); pump()
+-- F18 的回执还在路上时，手动 Shift 又切回中文。两个通知顺序都要保留最后的模式。
+for _, fileFirst in ipairs({ true, false }) do
+  ime.pressKey('F18'); pump(1)
+  assert(a.engine.context.english)
+  a.engine.context:setEnglish(false)
+  if fileFirst then listeners.mode() end
+  expect('confirmed', 'en')
+  listeners.mode()
+  assert(bars[1].visible and edge.status().mode == 'zh', 'old F18 reply overwrote manual Shift')
+end
+-- 没有收到辅助功能通知时，也不能拿旧输入框的回执覆盖新会话。
+ime.refreshMode(); pump(1)
+current = session(true)
+assert(deliver(current, 97, true) == 2)
+pump(); listeners.mode()
+assert(not bars[1].visible and edge.status().session == current.session, 'stale reply hid session change')
+current = a
+assert(deliver(current, 97, true) == 2)
+listeners.mode()
+print('PASS native changes beat late replies for both event orders and across sessions')
+frames[2] = nil
+listeners.screen()
+assert(bars[1].deleted and bars[2].deleted and bars[3].visible and edge.status().screens == 1)
+listeners.power(power.screensDidLock)
+assert(not bars[3].visible and not listeners.refresh)
+listeners.power(power.screensDidSleep)
+listeners.power(power.screensDidWake)
+assert(not listeners.refresh, 'wake while locked must not probe the active window')
+listeners.power(power.screensDidUnlock)
+listeners.refresh(); pump()
+assert(bars[3].visible)
+source = 'other'; listeners.source(); listeners.refresh(); pump()
+assert(not bars[3].visible and not tick and source == 'other')
+write('.mode', 'bad')
+assert(not bridge.modeSnapshot())
+print('PASS real mode drives red bars, monitor changes, focus reset, lock and inactive source')
