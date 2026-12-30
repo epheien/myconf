@@ -1,6 +1,10 @@
 ---@diagnostic disable: unused-local
 
 local M = {}
+local squirrel = require('mylib/squirrel')
+M.getIM = squirrel.getIM
+M.toEnIM = squirrel.toEnIM
+M.toZhIM = squirrel.toZhIM
 
 -- NOTE: hs.hotkey.bind() 的参数需要仔细看文档
 --  - 如果 (mods, key, func), 那么 pressedfn, releasefn, repeatfn 都是 func, 可能会出现奇怪的问题
@@ -21,93 +25,8 @@ hs.hotkey.bind({ 'cmd', 'ctrl' }, 'i', nil, function()
     screen,
     seconds
   )
-  hs.alert.show(hs.keycodes.currentSourceID(), {}, screen, seconds)
+  hs.alert.show(squirrel.describe(), {}, screen, seconds)
 end)
-
--- 需要使用这种按键方式才能避免各种副作用
--- NOTE: 选择“输入法”菜单中的下一个输入法 这个功能在删除再添加输入法后可恢复
-local function toggleInputMethod()
-  --hs.eventtap.keyStroke({}, hs.keycodes.map['f17'])
-  --hs.eventtap.keyStroke({"ctrl"}, "space")
-  if true then
-    -- 使用 capslock 键切换
-    hs.eventtap.event.newSystemKeyEvent('CAPS_LOCK', true):post()
-    hs.timer.usleep(10000)
-    hs.eventtap.event.newSystemKeyEvent('CAPS_LOCK', false):post()
-  else
-    -- NOTE: 使用 ctrl-space 快捷键的话, 可能会导致按下左 cmd 的时候弹出表情输入框
-    hs.eventtap.event.newKeyEvent('cmd', true):post()
-    hs.timer.usleep(10000)
-    hs.eventtap.event.newKeyEvent('f17', true):post()
-    hs.timer.usleep(10000)
-    hs.eventtap.event.newKeyEvent('f17', false):post()
-    hs.timer.usleep(10000)
-    hs.eventtap.event.newKeyEvent('cmd', false):post()
-  end
-  --hs.alert.show("Toggle Input Method")
-end
-
--- 纳秒级别的时间戳, 基于 hs.timer.absoluteTime()
--- 这个机制主要是避免短时间连续触发, 导致连续按F18/F19的时候, 一直切换输入法
-M.lastToEnTs = 0 -- ns
-M.lastToZhTs = 0 -- ns
-M.imSwitchThresh = 1000000000 -- 单位纳秒
-M.majorVersion = 10000 -- 此版本号之后 currentSourceID() 没有任何 BUG
--- com.apple.inputmethod.SCIM.ITABC       - 自带输入法
--- com.sogou.inputmethod.sogou.pinyin     - 搜狗输入法
--- com.tencent.inputmethod.wetype.pinyin  - 微信输入法
-M.zhImName = 'com.tencent.inputmethod.wetype.pinyin'
--- 切换到英文输入法
--- force: 表示使用 currentSourceID() 函数切换
-local function toEnIM(force)
-  local now = hs.timer.absoluteTime() -- absolute time in nanoseconds since the last system boot.
-  local diff = now - M.lastToEnTs
-  --print("F18", string.format('%f, %f', g_lastToEn, now))
-  if diff < M.imSwitchThresh then
-    --print('bypass toEnIM', diff)
-    return
-  end
-
-  if hs.keycodes.currentSourceID() == 'com.apple.keylayout.ABC' then
-    return
-  end
-
-  if hs.host.operatingSystemVersion().major >= M.majorVersion or force then
-    hs.keycodes.currentSourceID('com.apple.keylayout.ABC')
-  else
-    --hs.keycodes.currentSourceID('com.apple.keylayout.ABC')
-    toggleInputMethod()
-  end
-  M.lastToEnTs = now
-  M.lastToZhTs = 0
-  --hs.alert.show(hs.keycodes.currentMethod())
-end
-
--- 切换到中文输入法
-local function toZhIM()
-  local now = hs.timer.absoluteTime()
-  local diff = now - M.lastToZhTs
-  --print("F19", string.format('%f, %f', M.lastToZhTs, now))
-  if diff < M.imSwitchThresh then
-    --print('bypass toZhIM', diff)
-    return
-  end
-
-  if hs.keycodes.currentSourceID() ~= 'com.apple.keylayout.ABC' then
-    return
-  end
-
-  -- BUG: 对于第三方的输入法, 使用 currentSourceID 函数来切换的话, 会出现奇怪的问题
-  if hs.host.operatingSystemVersion().major >= M.majorVersion then
-    hs.keycodes.currentSourceID(M.zhImName)
-  else
-    --hs.keycodes.currentSourceID(M.zhImName)
-    toggleInputMethod()
-  end
-  M.lastToZhTs = now
-  M.lastToEnTs = 0
-  --hs.alert.show(hs.keycodes.currentSourceID())
-end
 
 M.keyBinds = {}
 local function initKeyBinds()
@@ -187,41 +106,31 @@ for _, app in pairs(keyBindExcludeApps) do
   M.keyBindExcludeAppsDict[app] = true
 end
 
-local function initKeyBindWatcher()
-  local watcher = hs.application.watcher.new(function(applicationName, eventType, application)
-    if eventType == hs.application.watcher.activated then
-      if M.keyBindExcludeAppsDict[applicationName] then
-        --print(string.format('%s(%s) activated and disableKeyBind', applicationName, application:bundleID()))
-        disableKeyBind()
-        -- 只在特定 app 启用默认输入法
-        toEnIM(true)
-      else
-        --print(string.format('%s(%s) activated and enableKeyBind', applicationName, application:bundleID()))
-        enableKeyBind()
-      end
-    end
-  end)
-  watcher:start()
-  return watcher
+local function onActivate(appName, startup)
+  local english = M.keyBindExcludeAppsDict[appName]
+  if english then
+    disableKeyBind()
+  else
+    enableKeyBind()
+  end
+  squirrel.onActivate(startup or english)
 end
 
 -- 仅打印 warning 以上的 hotkey 日志
 hs.hotkey.setLogLevel(2)
 initKeyBinds()
-M.keyBindsWatcher = initKeyBindWatcher()
-enableKeyBind()
+M.keyBindsWatcher = hs.application.watcher.new(function(name, event)
+  if event == hs.application.watcher.activated then onActivate(name) end
+end):start()
+local front = hs.application.frontmostApplication()
+onActivate(front and front:name(), true)
 
--- 切换到英文输入法
-hs.hotkey.bind({}, hs.keycodes.map['f18'], nil, function() toEnIM() end)
-
--- 切换到中文输入法
-hs.hotkey.bind({}, hs.keycodes.map['f19'], nil, function() toZhIM() end)
-
--- 导出 toEnIM
-hs.urlevent.bind('toEnIM', function(eventName, params) toEnIM() end)
-
--- 导出 toZhIM
-hs.urlevent.bind('toZhIM', function(eventName, params) toZhIM() end)
+-- Karabiner 将单按左、右 Command 分别映射为 F18、F19。
+hs.hotkey.bind({}, hs.keycodes.map['f18'], nil, M.toEnIM)
+hs.hotkey.bind({}, hs.keycodes.map['f19'], nil, M.toZhIM)
+hs.urlevent.bind('toEnIM', M.toEnIM)
+hs.urlevent.bind('toZhIM', M.toZhIM)
+hs.urlevent.bind('getIM', function() hs.alert.show(squirrel.describe()) end)
 
 local function resizeWindow(op, width, height)
   local win = hs.window.focusedWindow()
@@ -290,7 +199,7 @@ M.pasteboardWatcher = hs.pasteboard.watcher
   .new(function(str)
     --print('clipboard changed: ', string.format('"%s"', str))
     if str == 'toEnIM()' then
-      toEnIM()
+      M.toEnIM()
       -- 恢复为之前的内容; 会再次进入这个函数
       hs.pasteboard.setContents(M.lastClipboardContent)
       return
