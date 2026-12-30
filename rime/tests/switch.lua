@@ -12,18 +12,33 @@ end
 rime_api = { get_user_data_dir = function() return dir end }
 dofile('rime/rime.lua')
 
+local fault, shifts = nil, 0
+function KeyEvent(name) return name end
+
+package.path = 'macos/hammerspoon/?.lua;' .. package.path
+local bridge = require('mylib/squirrel-bridge')
+
 local function session(english)
   local ctx = { english = english }
   function ctx:get_option(name)
     assert(name == 'ascii_mode')
     return self.english
   end
-  ctx.option_update_notifier = {}
-  function ctx.option_update_notifier:connect(fn)
-    ctx.notify = fn
-    return { disconnect = function() ctx.notify = nil end }
-  end
   local env = { engine = { context = ctx } }
+  -- 模拟 Rime 的 ascii_composer，只在一对左 Shift 事件后切换。
+  function env.engine:process_key(key)
+    if key == 'Release+Control_L' then
+      self.modifierDown = false
+    elseif key == 'Shift+Shift_L' then
+      assert(not self.shiftDown and not self.modifierDown, 'stale modifier in ascii_composer')
+      self.shiftDown = true
+      shifts = shifts + 1
+    else
+      assert(key == 'Release+Shift_L' and self.shiftDown)
+      self.shiftDown = false
+      if fault ~= 'ignored_shift' then ctx.english = not ctx.english end
+    end
+  end
   hs_ime.init(env)
   return env
 end
@@ -37,58 +52,73 @@ assert(deliver(a, 97, true) == 2)
 assert(deliver(a, 0xffe2, true) == 2 and deliver(a, 0xffe2, false) == 2)
 assert(deliver(a, 0xffe1, true) == 2)
 assert(deliver(a, 0xffe1, false) == 2)
+local ctrl = 0xffe4
 write('.request', '1 1 zh 1')
-assert(deliver(a, 0xffe1, true) == 2 and a.engine.context.english)
+assert(deliver(a, ctrl, true) == 2 and a.engine.context.english)
 write('.request', '2 ' .. os.time() .. ' zh 0')
-assert(deliver(a, 0xffe1, true) == 1 and a.engine.context.english)
-assert(deliver(a, 0xffe1, false) == 1)
+assert(deliver(a, ctrl, true) == 1 and a.engine.context.english)
+assert(deliver(a, ctrl, false) == 1)
 os.remove(file .. '.reply')
 write('.request', '3 ' .. os.time() .. ' zh 1')
 assert(deliver(a, 0xffe2, true) == 2 and deliver(a, 0xffe2, false) == 2)
 assert(deliver(a, 0xffe1, true) == 2 and deliver(a, 0xffe1, false) == 2)
 assert(not io.open(file .. '.reply') and a.engine.context.english)
+assert(deliver(a, ctrl, false) == 1 and not a.engine.context.english)
+assert(deliver(a, ctrl, true) == 1 and deliver(a, ctrl, false) == 1)
+-- 重复事件不能把原回执里的 en → zh 覆盖成 zh → zh。
+local first = assert(bridge.receive('3'))
+assert(shifts == 1 and first.before == 'en' and first.mode == 'zh' and first.status == 'ok')
+write('.request', '4 ' .. os.time() .. ' en 1')
+assert(deliver(a, ctrl, true) == 1 and a.engine.context.english)
 os.remove(file .. '.request')
-a.engine.context:notify('ascii_mode')
-assert(not io.open(file .. '.reply'))
-print('PASS manual Shift, expiry, native Shift_L and late notification')
+os.remove(file .. '.reply')
+assert(deliver(a, ctrl, false) == 1 and deliver(a, ctrl, false) == 2)
+assert(shifts == 2)
+shifts = 0
+print('PASS manual Shift, expiry, release-only and duplicate delivery')
 
 local clock, pid, secure, flags = 1000, 100, false, {}
-local tick, fault, shifts, current = nil, nil, 0, a
+local tick, current = nil, a
 local app = { pid = function() return pid end }
 local source = 'im.rime.inputmethod.Squirrel.Hans'
 local function event(code, down)
-  assert(code == 56 or code == 62)
-  return { post = function(_, target)
+  assert(code == 62, 'Shift must stay inside Rime')
+  -- 复现合成事件残留 Command 的情况。实体修饰键状态仍由 flags 单独控制。
+  local ev = { flags = { cmd = true, alt = true, fn = true } }
+  function ev:setFlags(value)
+    self.flags = value
+    return self
+  end
+  function ev:post(target)
     assert(target == app)
+    assert(not self.flags.cmd and not self.flags.alt and not self.flags.fn, 'stale event modifiers')
+    if down then
+      assert(self.flags.ctrl and not self.flags.shift)
+    else
+      assert(next(self.flags) == nil, 'release must clear modifiers')
+    end
     if fault == 'cold' then
       if not down then fault = nil end
       return
     end
     if fault == 'drop' then return end
     if fault == 'stale' then write('.reply', '99 1 en en ok'); return end
-    if code == 56 and down then
-      shifts = shifts + 1
+    local f = assert(io.open(file .. '.request'))
+    local op = assert(f:read('l'):match('^%d+ %d+ (%a+)'))
+    f:close()
+    if op ~= 'get' then
+      if fault == 'stuck' and down then current.engine.modifierDown = true end
       if fault == 'switch' then current = b end
+      if fault == 'lost_set' then return end
     end
-    if code == 56 and fault == 'lost_set' then return end
-    local result = deliver(current, code == 56 and 0xffe1 or 0xffe4, down)
-    if code == 62 or fault == 'switch' then
-      assert(result == 1)
-    else
-      -- 模拟下游 ascii_composer。只在收到左 Shift 释放后切换并通知。
-      assert(result == 2)
-      if not down and fault ~= 'ignored_shift' then
-        local ctx = current.engine.context
-        ctx.english = not ctx.english
-        ctx:notify('ascii_mode')
-        if fault == 'revert' then ctx.english = true end
-      end
-    end
-  end }
+    assert(deliver(current, ctrl, down) == 1)
+    if fault == 'revert' and op ~= 'get' and not down then current.engine.context.english = true end
+  end
+  return ev
 end
 hs = {
   keycodes = {
-    map = { rightctrl = 62, shift = 56 },
+    map = { rightctrl = 62 },
     currentSourceID = function(value)
       if value then source = value; return true end
       return source
@@ -110,8 +140,6 @@ hs = {
     end,
   },
 }
-package.path = 'macos/hammerspoon/?.lua;' .. package.path
-local bridge = require('mylib/squirrel-bridge')
 local unbound, errorCode = bridge.send(app, 'zh')
 assert(not unbound and errorCode == 'missing_session')
 write('.reply', '42 1 en zh ok')
@@ -155,7 +183,7 @@ current = b
 assert(ime.getIM() == 'zh')
 current = a
 assert(ime.getIM() == 'en')
-print('PASS independent sessions, no-op, rapid reversal and readback')
+print('PASS isolated modifiers, independent sessions, no-op, rapid reversal and readback')
 
 -- 同一应用换输入框。后发的西文请求不能沿用旧输入框尚未处理的西文回执。
 local superseded
@@ -188,6 +216,13 @@ expect('confirmed', 'zh')
 ime.toEnIM(); expect('confirmed', 'en')
 print('PASS reentrant supersession callback')
 
+fault = 'stuck'
+local beforeStuck = shifts
+ime.toZhIM(); expect('confirmed', 'zh')
+ime.toEnIM(); expect('confirmed', 'en')
+assert(shifts == beforeStuck + 2)
+print('PASS stale modifier in Rime cleared before one Shift per change')
+
 local count = shifts
 local callback
 fault = 'cold'
@@ -206,9 +241,9 @@ assert(steps[3].phase == 'set' and steps[4].phase == 'verify')
 ime.toEnIM(); expect('confirmed', 'en')
 count = shifts
 fault = 'lost_set'; ime.toZhIM(); expect('timeout')
+assert(shifts == count and a.engine.context.english)
+fault = 'ignored_shift'; ime.toZhIM(); expect('mismatch')
 assert(shifts == count + 1 and a.engine.context.english)
-fault = 'ignored_shift'; ime.toZhIM(); expect('timeout')
-assert(shifts == count + 2 and a.engine.context.english)
 print('PASS retry first probe only, no repeated Shift on timeout')
 
 fault = 'switch'; ime.toZhIM(); expect('session_changed')
@@ -226,6 +261,3 @@ flags = { cmd = true }; ime.toZhIM(); expect('busy')
 flags = { fn = true }; ime.toZhIM(); expect('confirmed', 'zh')
 assert(#ime.history() == 10)
 print('PASS stale replies, timeout, focus change, unexpected mode, secure input and modifiers')
-hs_ime.fini(a)
-hs_ime.fini(b)
-assert(not a.engine.context.notify and not b.engine.context.notify)

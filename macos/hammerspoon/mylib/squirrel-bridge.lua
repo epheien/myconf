@@ -2,7 +2,6 @@
 local B = {}
 local base = os.getenv('HOME') .. '/Library/Rime/.hs-ime'
 local request, reply = base .. '.request', base .. '.reply'
-local keys = { get = 'rightctrl', en = 'shift', zh = 'shift' }
 
 local function read(path)
   local f = io.open(path, 'r')
@@ -15,7 +14,7 @@ end
 function B.send(app, op, session)
   if op ~= 'get' and (not session or session == '0') then return nil, 'missing_session' end
   local id = string.format('%.0f', hs.timer.absoluteTime())
-  local key = hs.keycodes.map[keys[op]]
+  local key = hs.keycodes.map.rightctrl
   if not key then return nil, 'missing_key' end
   local f = io.open(request .. '.tmp', 'w')
   if not f then return nil, 'open_failed' end
@@ -24,9 +23,10 @@ function B.send(app, op, session)
     os.remove(request .. '.tmp')
     return nil, 'write_failed'
   end
-  -- 只投递给指定应用，使用修饰键事件，不产生功能键转义序列。
-  hs.eventtap.event.newKeyEvent(key, true):post(app)
-  hs.eventtap.event.newKeyEvent(key, false):post(app)
+  -- 两参数构造保留 flagsChanged。即使实体键已松开，合成事件仍可能继承 ⌘。
+  -- 右 Control 仅唤起目标会话，应用收不到用于切换的 Shift。
+  hs.eventtap.event.newKeyEvent(key, true):setFlags({ ctrl = true }):post(app)
+  hs.eventtap.event.newKeyEvent(key, false):setFlags({}):post(app)
   return id
 end
 

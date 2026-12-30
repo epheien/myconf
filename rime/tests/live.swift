@@ -12,7 +12,6 @@ field.font = .systemFont(ofSize: 20)
 window.title = "鼠须管切换测试 · 请勿输入 · 自动关闭"
 window.contentView = field
 window.center()
-var shifts = 0
 var reads = 0
 
 func finish(_ error: String? = nil) -> Never {
@@ -48,10 +47,10 @@ func advance() {
     case 1:
         guard reads > 0 else { finish("未观察到查询，检查 Hammerspoon 的 URL 入口") }
         print("PASS 收到查询")
-        shifts = 0
+        reads = 0
         request(false)
     case 2:
-        guard shifts == 1 else { finish("切中文应收到一次左 Shift，实际收到 \(shifts) 次") }
+        guard reads >= 3 else { finish("缺少查询、切换或回读事件") }
         typeKey(45, "n")
         typeKey(34, "i")
         guard field.hasMarkedText() else { finish("ni 没有进入组词状态") }
@@ -62,19 +61,22 @@ func advance() {
             finish("未选出中文候选")
         }
         print("PASS 中文组词、空格选字")
+        reads = 0
         request(false)
     case 4:
-        guard shifts == 1 else { finish("重复请求中文时多发了 Shift") }
+        guard reads == 1 else { finish("重复请求中文时未按预期只查询一次") }
+        reads = 0
         request(true)
     case 5:
-        guard shifts == 2 else { finish("切西文时 Shift 次数不符") }
+        guard reads >= 3 else { finish("切西文缺少查询、切换或回读事件") }
+        reads = 0
         typeKey(0, "a")
         request(true)
     case 6:
         typeKey(11, "b")
         guard !field.hasMarkedText(), field.string == candidate + "ab" else { finish("西文未直接上屏") }
-        guard shifts == 2, reads >= 7 else { finish("重复设置或缺少回读") }
-        print("PASS 西文直接上屏，五次请求共两次左 Shift")
+        guard reads == 1 else { finish("重复请求西文时未按预期只查询一次") }
+        print("PASS 西文直接上屏，重复请求只查询，前台未收到 Shift")
         request(false)
     case 7:
         typeKey(45, "n")
@@ -82,7 +84,7 @@ func advance() {
         guard field.hasMarkedText() else { finish("未进入中文组词状态") }
         request(true)
     case 8:
-        guard shifts == 4, field.hasMarkedText() else { finish("左 Shift 提前提交了候选") }
+        guard field.hasMarkedText() else { finish("左 Shift 提前提交了候选") }
         typeKey(0, "a")
         typeKey(36, "\r")
     default:
@@ -99,9 +101,12 @@ func advance() {
 
 let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
     if event.type == .keyDown { finish("收到外部按键，已停止") }
-    if event.keyCode == 60 && event.modifierFlags.contains(.shift) { finish("意外收到右 Shift") }
-    if event.keyCode == 56 && event.modifierFlags.contains(.shift) { shifts += 1 }
-    if event.keyCode == 62 && event.modifierFlags.contains(.control) { reads += 1 }
+    if event.keyCode == 56 || event.keyCode == 60 { finish("前台应用意外收到 Shift") }
+    if event.keyCode == 62 {
+        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control, .function, .capsLock])
+        guard flags.isEmpty || flags == .control else { finish("右 Control 事件夹带额外修饰键") }
+        if flags == .control { reads += 1 }
+    }
     return event
 }
 app.finishLaunching()

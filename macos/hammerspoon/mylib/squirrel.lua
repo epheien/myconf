@@ -136,7 +136,7 @@ local function setMode(target, callback, origin)
   local previous = pending
   if previous and previous.pid == trace.pid then
     if origin == 'activation' then return true end
-    -- 已经投递的 Shift 不能撤回，等待其回执后再按最新目标回读。
+    -- 已经发出的切换请求不能撤回，等待其回执后再按最新目标回读。
     if previous.phase == 'set' and previous.id then
       local old = previous.callback
       local t = previous.trace
