@@ -11,13 +11,16 @@ mkdir -p "$RIME_DIR"
 
 shopt -s nullglob
 files=()
-for pattern in '*.custom.yaml' '*.dict.yaml' 'custom_phrase.txt' 'rime.lua'; do
+for pattern in '*.custom.yaml' '*.dict.yaml' '*.schema.yaml' 'custom_phrase.txt' 'rime.lua'; do
     for f in "$REPO_DIR"/$pattern; do
         if [ -f "$f" ]; then
             files+=("$f")
         fi
     done
 done
+if [ -d "$REPO_DIR/en_dicts" ]; then
+    files+=("$REPO_DIR/en_dicts")
+fi
 shopt -u nullglob
 
 if [ "${#files[@]}" -eq 0 ]; then
@@ -37,7 +40,7 @@ for src in "${files[@]}"; do
 
     # 现有非链接文件：内容相同直接删除，不同则备份
     if [ -e "$dst" ] && [ ! -L "$dst" ]; then
-        if cmp -s "$src" "$dst"; then
+        if [ -f "$src" ] && [ -f "$dst" ] && cmp -s "$src" "$dst"; then
             rm "$dst"
         else
             mkdir -p "$BACKUP_DIR"
