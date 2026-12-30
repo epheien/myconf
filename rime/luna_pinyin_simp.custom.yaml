@@ -1,0 +1,2 @@
+patch:
+  switches/@3/reset: 1    # 默认开启英文标点（ascii_punct）

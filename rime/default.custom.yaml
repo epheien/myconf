@@ -1,0 +1,12 @@
+# 文件名：default.custom.yaml
+# 保存到：
+#   ~/.config/ibus/rime  (linux)
+#   ~/Library/Rime       (macos)
+#   %APPDATA%\Rime       (windows)
+
+patch:
+  schema_list:
+    - schema: luna_pinyin_simp     # 朙月拼音 简化字模式
+  menu/page_size: 8
+  key_binder/bindings/+:
+    - {accept: "Control+Shift+P", toggle: ascii_punct, when: always}
