@@ -39,6 +39,9 @@ return {
       },
       files = {
         git_icons = false, -- 避免搜索文件前执行 git 操作影响性能
+        actions = {
+          ['ctrl-g'] = { fn = require('fzf-lua.actions').toggle_ignore, reuse = true },
+        },
       },
     }
     require('fzf-lua').setup(opts)
