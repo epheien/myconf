@@ -16,9 +16,11 @@ patch:
   # 挂载雾凇中文词库（词库由 setup.sh 按需下载到 ~/Library/Rime，不进仓库）
   translator/dictionary: rime_ice
 
-  # 挂载 melt_eng 英文词库（中英混输）
+  # 挂载 melt_eng 英文词库与 cn_en 中英混合词库
   schema/dependencies/@next: melt_eng
-  engine/translators/@next: table_translator@melt_eng
+  engine/translators/+:
+    - table_translator@melt_eng
+    - table_translator@cn_en
   translator/initial_quality: 1.2
   melt_eng:
     dictionary: melt_eng
@@ -27,3 +29,12 @@ patch:
     initial_quality: 1.1
     comment_format:
       - xform/.*//
+  cn_en:
+    dictionary: ""
+    user_dict: cn_dicts/cn_en
+    db_class: stabledb
+    enable_completion: true
+    enable_sentence: false
+    initial_quality: 0.5
+    comment_format:
+      - xform/^.+$//

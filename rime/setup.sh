@@ -84,29 +84,32 @@ for src in "${files[@]}"; do
     echo "  OK  $dst -> $src"
 done
 
-# 按需下载雾凇中文词库到 $RIME_DIR（大文件不进 Git 仓库）
+# 按需下载雾凇词库到 $RIME_DIR（不进 Git 仓库），格式：远端路径:本地路径
 rime_ice_dicts=(
-    'rime_ice.dict.yaml'
-    'cn_dicts/8105.dict.yaml'
-    'cn_dicts/base.dict.yaml'
-    'cn_dicts/ext.dict.yaml'
-    'cn_dicts/tencent.dict.yaml'
-    'cn_dicts/others.dict.yaml'
+    'rime_ice.dict.yaml:rime_ice.dict.yaml'
+    'cn_dicts/8105.dict.yaml:cn_dicts/8105.dict.yaml'
+    'cn_dicts/base.dict.yaml:cn_dicts/base.dict.yaml'
+    'cn_dicts/ext.dict.yaml:cn_dicts/ext.dict.yaml'
+    'cn_dicts/tencent.dict.yaml:cn_dicts/tencent.dict.yaml'
+    'cn_dicts/others.dict.yaml:cn_dicts/others.dict.yaml'
+    'en_dicts/cn_en.txt:cn_dicts/cn_en.txt'
 )
 
 if [ "$skip_dicts" -eq 0 ]; then
-    for rel in "${rime_ice_dicts[@]}"; do
-        dst="$RIME_DIR/$rel"
+    for entry in "${rime_ice_dicts[@]}"; do
+        remote="${entry%%:*}"
+        local_rel="${entry#*:}"
+        dst="$RIME_DIR/$local_rel"
         if [ "$update_dicts" -eq 0 ] && [ -s "$dst" ]; then
             echo "  OK  $dst (已存在)"
             continue
         fi
         if ! command -v curl >/dev/null 2>&1; then
-            echo "缺少 curl，无法下载词库 $rel" >&2
+            echo "缺少 curl，无法下载词库 $remote" >&2
             exit 1
         fi
         mkdir -p "$(dirname "$dst")"
-        url="$RIME_ICE_BASE/$rel"
+        url="$RIME_ICE_BASE/$remote"
         tmp="$dst.tmp.$$"
         trap 'rm -f "${tmp:-}"' EXIT
         echo "  GET $url"
