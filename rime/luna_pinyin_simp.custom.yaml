@@ -13,6 +13,9 @@ patch:
     - { when: always, accept: Lock+F18, set_option: ascii_mode }
     - { when: always, accept: Lock+F19, unset_option: ascii_mode }
 
+  # 挂载雾凇中文词库（词库由 setup.sh 按需下载到 ~/Library/Rime，不进仓库）
+  translator/dictionary: rime_ice
+
   # 挂载 melt_eng 英文词库（中英混输）
   schema/dependencies/@next: melt_eng
   engine/translators/@next: table_translator@melt_eng
