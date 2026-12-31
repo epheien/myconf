@@ -16,10 +16,19 @@ function M.ensureSource()
   return hs.keycodes.currentSourceID(source)
 end
 
-local function currentApp(pid)
+-- 聚焦、Alfred 等面板可以接管键盘焦点，同时让底下的应用保持激活。
+local system = hs.axuielement and hs.axuielement.systemWideElement()
+local function currentApp(pid, origin)
   if hs.eventtap.isSecureInputEnabled() then return nil, 'secure' end
   if hs.keycodes.currentSourceID() ~= source then return nil, 'inactive' end
   local app = hs.application.frontmostApplication()
+  local focused = system and system:attributeValue('AXFocusedApplication')
+  local owner = focused and focused:pid()
+  if owner and (not app or app:pid() ~= owner) then
+    -- 自动切西文的每一步都要求前台应用仍持有键盘焦点。
+    if origin == 'activation' then return nil, 'focus_changed' end
+    app = hs.application.applicationForPID(owner)
+  end
   if not app or (pid and app:pid() ~= pid) then return nil, 'focus_changed' end
   return app
 end
@@ -109,7 +118,7 @@ end
 local function advance()
   local p = pending
   if not p then return end
-  local app, err = currentApp(p.pid)
+  local app, err = currentApp(p.pid, p.trace.origin)
   if not app then return finish(p, nil, err) end
   if p.id then
     local result, failure = bridge.receive(p.id)
@@ -155,7 +164,7 @@ end
 local function setMode(target, callback, origin, key)
   local trace = { time = os.date('%H:%M:%S'), origin = origin or 'lua', target = target, steps = {} }
   M.ensureSource()
-  local app, err = currentApp()
+  local app, err = currentApp(nil, origin)
   if not app then
     record(trace, nil, err)
     return false, err

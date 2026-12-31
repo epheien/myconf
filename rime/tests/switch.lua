@@ -97,6 +97,8 @@ print('PASS manual Shift, expiry, release-only and duplicate delivery')
 local clock, pid, secure, flags = 1000, 100, false, {}
 local tick, current = nil, a
 local app = { pid = function() return pid end }
+local panel = { pid = function() return 777 end }
+local focused, panelOpen, expectedTarget = nil, false, app
 local source = 'im.rime.inputmethod.Squirrel.Hans'
 local function event(code, down)
   assert(code == 54, 'only the wake event may reach the app')
@@ -107,7 +109,7 @@ local function event(code, down)
     return self
   end
   function ev:post(target)
-    assert(target == app)
+    assert(target == expectedTarget, 'sent wake event to the wrong process')
     assert(not self.flags.alt and not self.flags.ctrl and not self.flags.fn, 'stale event modifiers')
     if down then
       assert(self.flags.cmd and not self.flags.shift)
@@ -140,7 +142,19 @@ hs = {
       return source
     end,
   },
-  application = { frontmostApplication = function() return app end },
+  application = {
+    frontmostApplication = function() return app end,
+    applicationForPID = function(id)
+      assert(id == panel:pid())
+      if panelOpen then return panel end
+    end,
+  },
+  axuielement = { systemWideElement = function()
+    return { attributeValue = function(_, name)
+      assert(name == 'AXFocusedApplication')
+      return focused
+    end }
+  end },
   eventtap = {
     event = { newKeyEvent = event },
     isSecureInputEnabled = function() return secure end,
@@ -356,6 +370,45 @@ flags = { cmd = true }; ime.toZhIM(); expect('busy')
 flags = { fn = true }; ime.toZhIM(); expect('confirmed', 'zh')
 assert(#ime.history() == 10)
 print('PASS stale replies, timeout, focus change, unexpected mode, secure input and modifiers')
+
+-- 键盘焦点在弹窗，但前台应用和进程号不变。收发都必须使用面板进程。
+local popup = session(false)
+current, focused, panelOpen, expectedTarget = popup, panel, true, panel
+flags = {}
+local beforePanel = modeWrites
+local accepted, blocked = ime.onActivate(true)
+assert(not accepted and blocked == 'focus_changed' and not tick)
+local panelMode, _, _, panelSession = ime.getIM()
+assert(panelMode == 'zh' and panelSession == popup.session and modeWrites == beforePanel)
+ime.pressKey('F18'); expect('confirmed', 'en')
+assert(ime.diagnostics().last.pid == panel:pid())
+ime.pressKey('F19'); expect('confirmed', 'zh')
+assert(ime.diagnostics().last.steps[1].reply.session == popup.session)
+-- 发出初读后前台应用已变，AX 还报告原来的进程。旧应用的激活规则必须停止。
+local frontmost = hs.application.frontmostApplication
+hs.application.frontmostApplication = function() return panel end
+beforePanel = modeWrites
+assert(ime.onActivate(true))
+pump(1)
+hs.application.frontmostApplication = frontmost
+expect('focus_changed')
+assert(modeWrites == beforePanel, 'activation continued after foreground app changed')
+-- 面板在发键前关闭，或者系统还报告面板有焦点但查不到进程，均不能投递给底下的窗口。
+beforePanel = modeWrites
+ime.pressKey('F18')
+focused, current = app, a
+expect('focus_changed')
+focused, panelOpen = panel, false
+local unavailable, failure = ime.getIM()
+assert(not unavailable and failure == 'focus_changed' and modeWrites == beforePanel)
+-- 回执返回前失焦，不能沿用旧进程的回执。没有 AX 信息时普通应用照常工作。
+panelOpen, current = true, popup
+ime.pressKey('F19'); pump(1)
+focused, current, expectedTarget = nil, a, app
+expect('focus_changed')
+assert(ime.getIM() == 'zh' and modeWrites == beforePanel)
+hs_ime.fini(popup)
+print('PASS panel focus, guarded activation, closed panel and late reply')
 
 -- 经过真实的按键入口和切换控制器，模拟按下、自动重复和释放。
 hs.keycodes.map.f18, hs.keycodes.map.f19 = 79, 80
