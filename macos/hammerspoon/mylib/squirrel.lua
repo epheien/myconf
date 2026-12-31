@@ -2,6 +2,7 @@ local bridge = require('mylib/squirrel-bridge')
 local M = {}
 local source = 'im.rime.inputmethod.Squirrel.Hans'
 local pending
+local keys, edge
 local history = {}
 local now = hs.timer.absoluteTime
 local ms = 1000000
@@ -63,6 +64,10 @@ function M.history() return history end
 -- 控制台每行对应一次操作。原始编号和回执保留在 history() 里。
 function M.report()
   local lines = { 'source ' .. tostring(hs.keycodes.currentSourceID()) }
+  if keys then
+    table.insert(lines, 'F18/F19 eventtap ' .. tostring(keys:isEnabled()))
+    table.insert(lines, 'Rime edge ' .. (edge and hs.inspect(edge.status()) or 'unavailable'))
+  end
   local function append(t)
     local items = { t.time, tostring(t.pid or '-'), t.origin .. '→' .. t.target }
     for _, step in ipairs(t.steps) do
@@ -206,8 +211,21 @@ end
 
 function M.toEnIM(callback, origin) return setMode('en', callback, origin) end
 function M.toZhIM(callback, origin) return setMode('zh', callback, origin) end
-function M.onActivate(english)
-  if english then return setMode('en', nil, 'activation') end
+
+function M.start()
+  -- 先拦截功能键，色条不可用时也不能让 F18/F19 泄漏到终端。
+  keys = require('mylib/squirrel-keys').start(M)
+  local ok, result = pcall(function() return require('mylib/squirrel-edge').start(M) end)
+  if ok then edge = result else print('[squirrel-edge]', result) end
+  return keys, edge
+end
+
+function M.onActivate(english, startup)
+  if edge then
+    local ok, err = pcall(edge.focusChanged)
+    if not ok then print('[squirrel-edge]', err) end
+  end
+  if startup or english then return setMode('en', nil, 'activation') end
   return M.ensureSource()
 end
 

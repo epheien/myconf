@@ -5,4 +5,6 @@ cd "$(dirname "$0")/../.."
 test_home="$(mktemp -d "${TMPDIR:-/tmp}/rime-check.XXXXXX")"
 trap 'rm -rf "$test_home"' EXIT
 mkdir -p "$test_home/Library/Rime"
-HOME="$test_home" RIME_TEST_HOME="$test_home" lua rime/tests/switch.lua
+export HOME="$test_home" RIME_TEST_HOME="$test_home"
+lua rime/tests/compat.lua
+lua rime/tests/switch.lua

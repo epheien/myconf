@@ -1,14 +1,33 @@
-# 鼠须管与 Hammerspoon
+# Hammerspoon 输入法切换
 
-输入源是鼠须管简体，方案是朙月拼音简化字。所有应用和输入框共用一个中英文模式，启动时默认西文。进入 `keyBindExcludeApps` 中的终端、编辑器等应用时，Hammerspoon 会请求切到西文。其他应用沿用最后一次切换的模式。例如微信中文 → 终端西文 → 回到微信仍为西文。
+`macos/hammerspoon/init.lua` 在加载时按系统主版本选择一个模块。两套方案共用左右 ⌘、应用规则、Vim URL 和 OSC 52 入口。
+
+| 系统 | 模块 | 切换方式 |
+| --- | --- | --- |
+| macOS 12 及以下 | `mylib/ime-legacy.lua` | 在 ABC 和中文输入源之间切换 |
+| macOS 13 及以上 | `mylib/squirrel.lua` | 在鼠须管内切换中英文，中文时显示顶部红条 |
 
 ## 安装
 
-1. 在 macOS「系统设置 → 键盘 → 文字输入」添加鼠须管简体。从仓库根目录运行 `./rime/setup.sh`，在鼠须管菜单中重新部署。需要带 librime-lua 的鼠须管。
-2. 确认 `~/.hammerspoon` 指向 `macos/hammerspoon`，允许 Hammerspoon 使用辅助功能并设为登录时启动。按 ⌃⌥⌘R 重载。
-3. 将 `macos/karabiner.json` 中单按左、右 Command 的两条规则合入当前 Karabiner 配置，保留本机设备映射。Karabiner 在单按左、右 ⌘ 松开时分别发送 F18、F19，组合键仍使用原来的 ⌘。
+1. 确认 `~/.hammerspoon` 指向 `macos/hammerspoon`，允许 Hammerspoon 使用辅助功能并设为登录时启动。
+2. 将 `macos/karabiner.json` 中单按左、右 Command 的两条规则合入当前 Karabiner 配置，保留本机设备映射。Karabiner 在单按左、右 ⌘ 松开时分别发送 F18、F19，组合键仍使用原来的 ⌘。
+3. 按下方对应版本配置输入源，完成后按 ⌃⌥⌘R 重载 Hammerspoon。
 
-## 按键路径
+### macOS 12 及以下
+
+添加 ABC 和一个中文输入源，在系统键盘设置中启用 Caps Lock 切换输入源，先确认手动轻按 Caps Lock 能来回切换。无需安装鼠须管或运行 `rime/setup.sh`。
+
+旧方案沿用 `0755393` 的判断方式，将 ABC 识别为西文，其他输入源视为中文。F18/F19 在松开时检查当前模式，按需模拟一次 Caps Lock。同方向一秒内去重，反向切换不等待。进入 `keyBindExcludeApps` 中的应用时直接选择 ABC。重载配置或激活普通应用时保留当前输入源。
+
+按 ⌃⌘I 可查看实际输入源 ID。`MyConf.getIM()` 返回 `en` 或 `zh` 和查询状态，切换接口可传入回调接收模式及状态。旧方案的 `imeDebug` 显示输入源 ID，不使用 Rime 会话、通信文件或红条。
+
+### macOS 13 及以上
+
+在 macOS「系统设置 → 键盘 → 文字输入」添加鼠须管简体。从仓库根目录运行 `./rime/setup.sh`，在鼠须管菜单中重新部署。需要带 librime-lua 的鼠须管。
+
+输入源是鼠须管简体，方案是朙月拼音简化字。所有应用和输入框共用一个中英文模式，启动时默认西文。进入 `keyBindExcludeApps` 中的终端、编辑器等应用时，Hammerspoon 会请求切到西文。其他应用沿用最后一次切换的模式。例如微信中文 → 终端西文 → 回到微信仍为西文。
+
+## 鼠须管按键路径
 
 - 在 `luna_pinyin_simp.custom.yaml` 中，F18 通过 `set_option: ascii_mode` 固定西文，F19 通过 `unset_option: ascii_mode` 固定中文。`key_binder` 排在 `ascii_composer` 前面，确保空闲西文状态下也能处理 F19。方案还匹配 Caps Lock 开启时的两个功能键。
 - kitty 和 Ghostty 在输入法处理完功能键后仍可能写出转义序列。Hammerspoon 使用 `hs.eventtap` 在所有应用中拦截 F18、F19 的按下、重复与释放，只转发首次按下。两个功能键专用于切换。Hammerspoon 退出或监听被系统暂停时，终端可能直接收到它们。
@@ -21,9 +40,9 @@
 | 单按左 ⌘，西文 | `MyConf.toEnIM()` | `open -g hammerspoon://toEnIM` |
 | 单按右 ⌘，中文 | `MyConf.toZhIM()` | `open -g hammerspoon://toZhIM` |
 | 查询，亦可按 ⌃⌘I | `MyConf.getIM()` | `open -g hammerspoon://getIM` |
-| 查看最近十次请求 | `MyConf.ime.report()` | `open -g hammerspoon://imeDebug` |
+| 查看诊断信息 | `MyConf.ime.report()` | `open -g hammerspoon://imeDebug` |
 
-切换时由鼠须管提供原生反馈。Hammerspoon 仅在主动查询时显示模式和会话号。Vim 的 URL 和 SSH 下的 OSC 52 剪贴板指令 `toEnIM()` 继续可用。手动按 Shift 仍走鼠须管的原配置。
+Vim 的 URL 和 SSH 下的 OSC 52 剪贴板指令 `toEnIM()` 在两个版本上都可用。使用鼠须管时，切换由鼠须管提供原生反馈，Hammerspoon 仅在主动查询时显示模式和会话号。手动按 Shift 仍走鼠须管的原配置。
 
 ### 中文状态色条
 
@@ -31,7 +50,7 @@
 
 单按 ⌘ 或调用切换接口时，色条读取鼠须管的实际回执。手动 Shift 切换、临时西文提交等变化由 Rime 的 `ascii_mode` 通知同步。切换应用、窗口或输入框时保留已确认的全局模式，焦点稳定后只读一次当前会话，更新色条的会话号。前后都是中文时，色条会持续显示。切换请求优先于这次查询。若新模式先于旧回执到达，色条保留最新模式。锁屏或屏幕休眠时暂停查询，唤醒且解锁后再恢复。
 
-## 分层排查
+## 鼠须管分层排查
 
 先在有光标的窗口里单按右 ⌘，输入 `ni` 并按空格选字。再单按左 ⌘ 输入 `ab`。可按 ⌃⌘I 查询当前会话。排查切换时先在目标窗口触发请求再打开 `imeDebug`，控制台有自己的会话。
 
@@ -51,7 +70,7 @@
 
 历史只保存在内存中，重载即清空。记录时间、进程号、来源、目标、各步骤的回执和耗时，不记录输入文字。若有多次切换，可检查刚确认后是否又出现 `activation→en`、`osc52→en` 或其他请求。
 
-## 接口约定
+## 鼠须管接口约定
 
 - `MyConf.getIM()` 同步读取，最多轮询 60 ms。成功返回 `mode, "confirmed", nil, session`，其中 `mode` 为 `"en"` 或 `"zh"`。切换中返回 `nil, "pending", target`，其他失败返回 `nil, reason`。不使用上次查询的结果。
 - `MyConf.toEnIM(callback)` 和 `MyConf.toZhIM(callback)` 异步执行。返回 `true` 仅表示接收了请求，立即拒绝时返回 `false, reason`。可选回调接收 `mode, status, trace`。只有 `confirmed` 表示已确认。后来的显式请求会替换目标，旧回调收到 `nil, "superseded"`。初读或回读期间收到新请求时，会重新查询当前输入框。自动化设置已发出时，后续自动化请求会先等回执，再核对最新目标。手动 F18、F19 始终向当前输入框发起独立请求，不继承上一个输入框的会话号。
@@ -77,6 +96,6 @@ Rime 仅在进入另一会话或当前会话模式变化时更新 `.hs-ime.mode`
 
 ## 回归测试
 
-在仓库根目录运行 `./rime/tests/run.sh`（Lua 5.3+）。测试在临时 HOME 中加载实际的两端 Lua 模块，用模拟的输入会话、时钟和按键投递检查按键拦截、单次转发、全局模式继承、焦点交接时的模式写入次数、终端往返、冷启动、弹出面板接管键盘焦点、跨会话回执校验、幂等、快速反向切换、丢失回执和焦点变化。另用模拟画布验证色条显隐、多屏布局、锁屏与输入源变化。测试不向系统发键。错误分支会输出预期的 `[squirrel]` 诊断，每组通过时输出 `PASS`。
+在仓库根目录运行 `./rime/tests/run.sh`（Lua 5.3+）。测试在临时 HOME 中模拟不同系统版本加载 Hammerspoon 入口，检查模块隔离、旧版输入源切换和防重复逻辑。随后加载实际的鼠须管和 Hammerspoon 模块，用模拟的输入会话、时钟和按键投递检查按键拦截、单次转发、全局模式继承、焦点交接时的模式写入次数、终端往返、冷启动、弹出面板接管键盘焦点、跨会话回执校验、幂等、快速反向切换、丢失回执和焦点变化。另用模拟画布验证色条显隐、多屏布局、锁屏与输入源变化。测试不向系统发键。错误分支会输出预期的 `[squirrel]` 诊断，每组通过时输出 `PASS`。
 
-在 macOS 上运行 `swift rime/tests/live.swift`。测试先向独立输入框的输入上下文投递 F18、F19，绕过全局按键监听，检查原生定向切换、重复按键和组词保留。再通过 URL 检查自动化切换、修饰键标记及提交后保持西文的行为。失去焦点或收到外部字符键时会中止。测试不经过实体 ⌘ 和 Karabiner。
+使用鼠须管时可运行 `swift rime/tests/live.swift`。测试先向独立输入框的输入上下文投递 F18、F19，绕过全局按键监听，检查原生定向切换、重复按键和组词保留。再通过 URL 检查自动化切换、修饰键标记及提交后保持西文的行为。失去焦点或收到外部字符键时会中止。测试不经过实体 ⌘ 和 Karabiner。

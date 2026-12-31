@@ -1,11 +1,9 @@
 ---@diagnostic disable: unused-local
 
-local M = {}
-local squirrel = require('mylib/squirrel')
-M.ime = squirrel
-M.getIM = squirrel.getIM
-M.toEnIM = squirrel.toEnIM
-M.toZhIM = squirrel.toZhIM
+-- 只加载当前系统使用的输入法模块。
+local backend = hs.host.operatingSystemVersion().major <= 12 and 'mylib/ime-legacy' or 'mylib/squirrel'
+local ime = require(backend)
+local M = { ime = ime, getIM = ime.getIM, toEnIM = ime.toEnIM, toZhIM = ime.toZhIM }
 
 -- NOTE: hs.hotkey.bind() 的参数需要仔细看文档
 --  - 如果 (mods, key, func), 那么 pressedfn, releasefn, repeatfn 都是 func, 可能会出现奇怪的问题
@@ -34,7 +32,7 @@ hs.hotkey.bind({ 'cmd', 'ctrl' }, 'i', nil, function()
     local flags = hs.eventtap.checkKeyboardModifiers()
     return not flags.ctrl and not flags.cmd
   end, function()
-    if hs.window.focusedWindow() == win then hs.alert.show(squirrel.describe(), {}, screen, seconds) end
+    if hs.window.focusedWindow() == win then hs.alert.show(ime.describe(), {}, screen, seconds) end
   end, 0.05)
 end)
 
@@ -116,10 +114,6 @@ for _, app in pairs(keyBindExcludeApps) do
   M.keyBindExcludeAppsDict[app] = true
 end
 
--- 色条不可用时照常注册切换按键，避免 F18/F19 泄漏给终端。
-local ok, edge = pcall(function() return require('mylib/squirrel-edge').start(squirrel) end)
-if ok then M.imeEdge = edge else print('[squirrel-edge]', edge) end
-
 local function onActivate(appName, startup)
   local english = M.keyBindExcludeAppsDict[appName]
   if english then
@@ -127,33 +121,25 @@ local function onActivate(appName, startup)
   else
     enableKeyBind()
   end
-  if M.imeEdge then
-    local focused, err = pcall(M.imeEdge.focusChanged)
-    if not focused then print('[squirrel-edge]', err) end
-  end
-  squirrel.onActivate(startup or english)
+  ime.onActivate(english, startup)
 end
 
 -- 仅打印 warning 以上的 hotkey 日志
 hs.hotkey.setLogLevel(2)
 initKeyBinds()
+M.imeKeys, M.imeEdge = ime.start()
 M.keyBindsWatcher = hs.application.watcher.new(function(name, event)
   if event == hs.application.watcher.activated then onActivate(name) end
 end):start()
 local front = hs.application.frontmostApplication()
 onActivate(front and front:name(), true)
 
--- 功能键交给输入法后，终端仍可能把它写入 PTY。统一拦截，再送入 Rime。
-M.imeKeys = require('mylib/squirrel-keys').start(squirrel)
-
 -- URL 只供 Vim 等外部调用。
 hs.urlevent.bind('toEnIM', function() M.toEnIM(nil, 'url') end)
 hs.urlevent.bind('toZhIM', function() M.toZhIM(nil, 'url') end)
-hs.urlevent.bind('getIM', function() hs.alert.show(squirrel.describe()) end)
+hs.urlevent.bind('getIM', function() hs.alert.show(ime.describe()) end)
 hs.urlevent.bind('imeDebug', function()
-  print('F18/F19 eventtap', M.imeKeys:isEnabled())
-  print('Rime edge', M.imeEdge and hs.inspect(M.imeEdge.status()) or 'unavailable')
-  print(squirrel.report())
+  print(ime.report())
   hs.openConsole()
 end)
 
