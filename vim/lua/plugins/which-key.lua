@@ -4,6 +4,8 @@ return {
   opts = {
     preset = 'helix',
     delay = 500,
+    -- 跳过可视模式 (x)，避免 Nvim 0.13+ 下首次 <C-c> 被 which-key 拦截。
+    triggers = { { '<auto>', mode = 'nso' } },
     win = {
       border = 'single',
       wo = {
