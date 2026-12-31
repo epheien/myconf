@@ -21,7 +21,7 @@ vim.api.nvim_create_autocmd({ 'BufNewFile', 'BufRead' }, {
   end,
 })
 
-if vim.env.SSH_CONNECTION then
+if vim.env.SSH_CONNECTION or vim.env.HC_TERMINAL_ID then
   vim.api.nvim_create_autocmd({ 'InsertLeave', 'TermLeave' }, {
     callback = function()
       require('mylib.clipboard') -- setup

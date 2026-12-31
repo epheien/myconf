@@ -12,7 +12,7 @@ return {
         operators = false,
         folds = false,
       },
-      terminal_colors = vim.env['SSH_CONNECTION'] and true,
+      terminal_colors = (vim.env.SSH_CONNECTION or vim.env.HC_TERMINAL_ID) and true,
       overrides = {
         GruvboxRedSign = { bg = 'NONE' },
         GruvboxGreenSign = { bg = 'NONE' },

@@ -38,7 +38,7 @@ function M.enable_oscyank() enable_oscyank = true end
 function M.disable_oscyank() enable_oscyank = false end
 
 function M.cby()
-  if vim.env.SSH_CONNECTION ~= nil or enable_oscyank then
+  if vim.env.SSH_CONNECTION or vim.env.HC_TERMINAL_ID or enable_oscyank then
     osc52.copy_visual()
     return
   end
@@ -50,7 +50,7 @@ function M.cby()
 end
 
 function M.cbp()
-  if vim.env.SSH_CONNECTION ~= nil or enable_oscyank then
+  if vim.env.SSH_CONNECTION or vim.env.HC_TERMINAL_ID or enable_oscyank then
     return ''
   end
   local cmd = get_pastecmd()

@@ -667,7 +667,7 @@ endfunction
 
 " clipboard paste
 function! myrc#cbp() abort
-    if (exists('$SSH_CONNECTION') || s:enable_oscyank) && exists(':OSCYankVisual')
+    if (exists('$SSH_CONNECTION') || exists('$HC_TERMINAL_ID') || s:enable_oscyank) && exists(':OSCYankVisual')
         return ''
     endif
     let cmd = myrc#pastecmd()
