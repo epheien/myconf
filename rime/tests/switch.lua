@@ -12,7 +12,7 @@ end
 rime_api = { get_user_data_dir = function() return dir end }
 dofile('rime/rime.lua')
 
-local fault, modeKeys = nil, 0
+local fault, modeKeys, modeWrites = nil, 0, 0
 function KeyEvent(name) return name end
 
 package.path = 'macos/hammerspoon/?.lua;' .. package.path
@@ -31,8 +31,10 @@ local function session(english)
     end,
   }
   function ctx:setEnglish(value)
+    -- librime 即使写入同一值也会发通知，不能只统计 F18/F19 次数。
+    modeWrites = modeWrites + 1
     self.english = value
-    self.notify(self, 'ascii_mode')
+    if self.notify then self.notify(self, 'ascii_mode') end
   end
   function ctx:set_option(name, value)
     assert(name == 'ascii_mode')
@@ -121,12 +123,12 @@ local function event(code, down)
     local f = assert(io.open(file .. '.request'))
     local op = assert(f:read('l'):match('^%d+ %d+ (%w+)'))
     f:close()
-    if op ~= 'get' and op ~= 'activate' then
+    if op ~= 'get' then
       if fault == 'switch' then current = b end
       if fault == 'lost_set' then return end
     end
     assert(deliver(current, wakeKey, down) == 1)
-    if fault == 'revert' and op ~= 'get' and op ~= 'activate' and not down then current.engine.context:setEnglish(true) end
+    if fault == 'revert' and op ~= 'get' and not down then current.engine.context:setEnglish(true) end
   end
   return ev
 end
@@ -197,34 +199,55 @@ print('PASS isolated modifiers, no-op, rapid reversal and readback')
 
 -- 普通应用共享最后的模式。即使焦点查询还没有发出，首个真实按键也要用新模式。
 current = b
-assert(not b.engine.context.english)
+assert(b.engine.context.english)
 assert(ime.getIM() == 'en' and b.engine.context.english)
 ime.pressKey('F19'); expect('confirmed', 'zh')
 current = a
 assert(ime.onActivate(false))
 assert(deliver(a, 110, true) == 2 and not a.engine.context.english)
 assert(ime.getIM() == 'zh')
--- 模拟微信中文 → 已经是西文的终端 → 微信，终端对西文的要求必须传回全局。
+-- 终端、微信和新输入框在获取焦点之前已经一致，焦点查询和首键不得补写。
 local terminal = session(true)
-local previousKeys = modeKeys
+assert(not terminal.engine.context.english and not b.engine.context.english)
+local function checkHandoff(english)
+  local writes = modeWrites
+  for _, env in ipairs({ a, b, a }) do
+    current = env
+    assert(env.engine.context.english == english)
+    assert(ime.onActivate(false))
+    ime.refreshMode(); pump()
+    assert(ime.getIM() == (english and 'en' or 'zh'))
+    assert(deliver(env, 110, true) == 2 and env.engine.context.english == english)
+  end
+  assert(modeWrites == writes, 'focus, query or first key wrote ascii_mode')
+end
+checkHandoff(false)
+-- 微信中文 → 终端，只有此处需要切西文。再进入已经是西文的终端只读一次。
+local previousKeys, previousWrites = modeKeys, modeWrites
 current = terminal
 assert(ime.onActivate(true)); expect('confirmed', 'en')
-assert(terminal.engine.context.english and modeKeys == previousKeys, 'already English terminal switched twice')
-assert(#ime.diagnostics().last.steps == 1)
-current = a
-assert(ime.onActivate(false))
-ime.refreshMode(); pump()
-assert(a.engine.context.english and ime.getIM() == 'en')
-assert(deliver(a, 110, true) == 2 and a.engine.context.english)
+assert(modeKeys == previousKeys + 1 and #ime.diagnostics().last.steps == 3)
+assert(modeWrites == previousWrites + 3, 'expected one mode write per live session')
+checkHandoff(true)
+local writes = modeWrites
+current = terminal
+assert(ime.onActivate(true)); expect('confirmed', 'en')
+assert(modeWrites == writes and #ime.diagnostics().last.steps == 1)
+-- 终端手动切中文后切到微信，不能再触发模式修改。
+ime.pressKey('F19'); expect('confirmed', 'zh')
+assert(modeWrites == writes + 3, 'manual switch must update each live session once')
+checkHandoff(false)
+print('PASS zero mode writes on focus, query, first key and already-English activation')
 -- 关闭会话不清空全局模式，后台会话的默认值和通知也不能覆盖它。
-a.engine.context:setEnglish(false)
 hs_ime.fini(terminal)
 local fresh = session(true)
+assert(not fresh.engine.context.english)
 assert(deliver(fresh, 110, true) == 2 and not fresh.engine.context.english)
 a.engine.context:setEnglish(true)
 hs_ime.fini(fresh)
 assert(deliver(a, 110, true) == 2 and not a.engine.context.english)
 ime.toEnIM(); expect('confirmed', 'en')
+assert(not fresh.engine.context.english and not terminal.engine.context.english, 'wrote a closed session')
 print('PASS global mode across ordinary apps, terminal, first key and session teardown')
 
 -- 冷启动的终端晚于应用激活事件才有输入框。仅重试初读，手动切换可随时抢占。
@@ -238,7 +261,7 @@ fault = nil
 expect('confirmed', 'en')
 local activation = ime.diagnostics().last
 assert(activation.origin == 'activation' and #activation.steps >= 4)
-for index = 1, 3 do assert(activation.steps[index].op == 'activate') end
+for index = 1, 3 do assert(activation.steps[index].op == 'get') end
 current = a
 assert(ime.getIM() == 'en')
 fault = 'drop'
@@ -319,7 +342,7 @@ assert(modeKeys == count + 1 and a.engine.context.english)
 print('PASS retry first probe only, no repeated mode key on timeout')
 
 fault = 'switch'; ime.toZhIM(); expect('session_changed')
-assert(a.engine.context.english and not b.engine.context.english)
+assert(a.engine.context.english and b.engine.context.english and modeKeys == count + 1)
 current = a
 fault = 'stale'; ime.toZhIM(); expect('timeout')
 fault = 'drop'; ime.toZhIM(); expect('timeout')
@@ -506,6 +529,8 @@ assert(bars[1].visible and edge.status().session == a.session)
 -- 终端手动切中文后回到普通应用。即使新输入框之前是西文，红条也不能闪。
 local hides, keysBefore = bars[1].hides, modeKeys
 local ordinary = session(true)
+assert(not ordinary.engine.context.english)
+local writesBefore = modeWrites
 current = ordinary
 local front = hs.application.frontmostApplication
 hs.application.frontmostApplication = function() return nil end
@@ -517,7 +542,7 @@ assert(bars[1].visible and edge.status().mode == 'zh' and not edge.status().sess
   'focus transition hid confirmed global Chinese mode')
 listeners.refresh(); pump()
 assert(not ordinary.engine.context.english and edge.status().session == ordinary.session)
-assert(bars[1].hides == hides and modeKeys == keysBefore, 'unnecessary hide or switch')
+assert(bars[1].hides == hides and modeKeys == keysBefore and modeWrites == writesBefore, 'unnecessary hide or switch')
 -- 旧会话关闭、焦点查询暂时无回执，仍沿用全局模式。
 hs_ime.fini(ordinary); listeners.mode()
 current = a

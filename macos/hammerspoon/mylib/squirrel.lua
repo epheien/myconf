@@ -98,8 +98,6 @@ end
 
 local function send(p, app)
   local op = p.key or (p.phase == 'set' and p.target or 'get')
-  -- 激活时的初读带上西文偏好，避免已经是西文的新窗口先切中文再切回来。
-  if p.phase == 'read' and p.trace.origin == 'activation' and p.target == 'en' then op = 'activate' end
   local id, err = bridge.send(app, op, p.session)
   if not id then return finish(p, nil, err) end
   p.id, p.deadline = id, now() + 200 * ms

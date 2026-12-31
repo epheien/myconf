@@ -1,4 +1,4 @@
--- Rime 端只处理当前输入上下文。没有指令时，所有按键（包括左右 Shift）原样放行。
+-- 指令只交给当前输入会话，所有会话共用一个中英文模式。
 local base = rime_api.get_user_data_dir() .. '/.hs-ime'
 local wakeKey = 0xffec -- Super_R，只唤起当前会话，实际模式由 key_binder 控制
 local targets = { F18 = 'en', F19 = 'zh' }
@@ -12,7 +12,7 @@ local function readRequest()
   if not line then return end
   local id, timestamp, op, session = line:match('^(%d+) (%d+) (%w+) (%d+)$')
   if not id or math.abs(os.time() - tonumber(timestamp)) > 1 then return end
-  if op ~= 'get' and op ~= 'activate' and op ~= 'en' and op ~= 'zh' and not targets[op] then return end
+  if op ~= 'get' and op ~= 'en' and op ~= 'zh' and not targets[op] then return end
   return id, op, session
 end
 
@@ -32,27 +32,24 @@ local function mode(ctx)
   return ctx:get_option('ascii_mode') and 'en' or 'zh'
 end
 
--- 所有输入会话共享一个模式。仅当前会话的真实变化可以更新它。
+-- 在真正切换模式时同步所有已创建的会话。新会话初始化时直接继承，
+-- 切换焦点、读模式和首个字符都不设置 ascii_mode。
+local contexts = {}
 local activeSession, sharedMode, revision = nil, 'en', 0
-local function notify(session, ctx)
-  local value = mode(ctx)
-  if activeSession == session and sharedMode == value then return end
-  activeSession, sharedMode = session, value
-  revision = revision + 1
-  publish('.mode', { revision, session, value })
+
+local function sync(ctx)
+  if mode(ctx) ~= sharedMode then ctx:set_option('ascii_mode', sharedMode == 'en') end
 end
 
--- 焦点查询和首个真实按键都经过这里，先同步模式再处理按键。
--- 新会话初始化、后台通知及旧会话销毁均不改变全局模式。
-local function enterSession(env, target)
+local function publishMode()
+  revision = revision + 1
+  publish('.mode', { revision, activeSession, sharedMode })
+end
+
+local function enterSession(env)
   if activeSession == env.session then return end
-  local ctx = env.engine.context
-  local current = mode(ctx)
-  -- 当前输入框已经符合显式目标时，直接将它确认为全局模式。
-  if current ~= target and current ~= sharedMode then
-    ctx:set_option('ascii_mode', sharedMode == 'en')
-  end
-  notify(env.session, ctx)
+  activeSession = env.session
+  publishMode()
 end
 
 hs_ime = {}
@@ -60,13 +57,26 @@ hs_ime = {}
 function hs_ime.init(env)
   nextSession = nextSession + 1
   local session = tostring(nextSession)
+  local ctx = env.engine.context
   env.session = session
-  env.modeObserver = env.engine.context.option_update_notifier:connect(function(ctx, option)
-    if option == 'ascii_mode' and activeSession == session then notify(session, ctx) end
+  sync(ctx)
+  contexts[session] = ctx
+  env.modeObserver = ctx.option_update_notifier:connect(function(context, option)
+    if option ~= 'ascii_mode' then return end
+    local value = mode(context)
+    if value == sharedMode then return end
+    -- 后台会话自身的变化不能覆盖前台的选择。
+    if session ~= activeSession then return sync(context) end
+    sharedMode = value
+    for id, other in pairs(contexts) do
+      if id ~= session then sync(other) end
+    end
+    publishMode()
   end)
 end
 
 function hs_ime.fini(env)
+  contexts[env.session] = nil
   env.modeObserver:disconnect()
   if activeSession == env.session then
     activeSession = nil
@@ -82,8 +92,6 @@ local function handleRequest(key, env, id, op, session)
 
   local ctx = env.engine.context
   -- 手动功能键和初读针对收到事件的会话，自动化的设置与回读必须匹配会话号。
-  local activation = op == 'activate'
-  if activation then op = 'get' end
   local direct = targets[op]
   local target = direct or op
   local current = session == '0' and (op == 'get' or direct)
@@ -93,7 +101,7 @@ local function handleRequest(key, env, id, op, session)
     return 1
   end
 
-  enterSession(env, activation and 'en' or direct)
+  enterSession(env)
   local before = mode(ctx)
   if op == 'get' or target == before then
     reply(id, env.session, before, before, 'ok')

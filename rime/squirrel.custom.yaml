@@ -2,3 +2,12 @@ patch:
   style/font_point: 16
   style/candidate_list_layout: linear
   #style/show_paging: true
+  # 中英文由全局模式和 Hammerspoon 的应用激活规则管理。保留鼠须管的其他兼容选项。
+  app_options:
+    com.apple.Terminal: { no_inline: true }
+    com.googlecode.iterm2: { no_inline: true }
+    org.vim.MacVim: { no_inline: true, vim_mode: false }
+    org.gnu.Emacs: { no_inline: true }
+    com.google.Chrome: { inline: true }
+    com.microsoft.edgemac: { inline: true }
+    ru.keepcoder.Telegram: { inline: true }
