@@ -134,11 +134,20 @@ end):start()
 local front = hs.application.frontmostApplication()
 onActivate(front and front:name(), true)
 
--- URL 只供 Vim 等外部调用。
-hs.urlevent.bind('toEnIM', function() M.toEnIM(nil, 'url') end)
-hs.urlevent.bind('toZhIM', function() M.toZhIM(nil, 'url') end)
-hs.urlevent.bind('getIM', function() hs.alert.show(ime.describe()) end)
-hs.urlevent.bind('imeDebug', function()
+-- BUG: Hammerspoon 1.0.0 原样传递 URL 主机名。1.1.0 和 1.1.1 的原生层将其转成小写，
+-- 但 hs.urlevent.bind 仍按原名注册，导致收到的 toenim 匹配不到 toEnIM。
+-- NOTE: 上游 23e387e（Hammerspoon/hammerspoon#3837）在 Lua 层注册和分发时都将事件名转成小写。
+-- 1.1.1 未包含该修复，1.x 仓库已归档，可能不会再发布修复版。请保留原名和小写名两种绑定。
+-- 在已修复的版本中，两次绑定会写入同一个回调表项，不会重复触发。
+local function bindURL(name, callback)
+  hs.urlevent.bind(name, callback)
+  hs.urlevent.bind(name:lower(), callback)
+end
+
+bindURL('toEnIM', function() M.toEnIM(nil, 'url') end)
+bindURL('toZhIM', function() M.toZhIM(nil, 'url') end)
+bindURL('getIM', function() hs.alert.show(ime.describe()) end)
+bindURL('imeDebug', function()
   print(ime.report())
   hs.openConsole()
 end)
@@ -168,7 +177,7 @@ local function resizeWindow(op, width, height)
   win:setFrame(f)
 end
 
-hs.urlevent.bind('resizeWindow', function(eventName, params)
+bindURL('resizeWindow', function(_, params)
   local width = 0
   local height = 0
   local op = params['op']
@@ -198,7 +207,7 @@ local function openNewWindow(appName)
 end
 
 -- 导出 openNewWindow
-hs.urlevent.bind('openNewWindow', function(eventName, params)
+bindURL('openNewWindow', function(_, params)
   if params.app then
     openNewWindow(params.app)
   end

@@ -4,7 +4,9 @@ package.loaded['mylib/window-manager'] = { setup = function() end }
 package.loaded['mylib/sidebar-fixer'] = {}
 local abc, chinese = 'com.apple.keylayout.ABC', 'com.tencent.inputmethod.wetype.pinyin'
 local function noop() end
-local function watcher() return { start = function(self) return self end, isEnabled = function() return true end } end
+local function watcher()
+  return { start = function(self) return self end, stop = noop, isEnabled = function() return true end }
+end
 local function loadConfig(major, front)
   for _, name in ipairs({ 'ime-legacy', 'squirrel', 'squirrel-bridge', 'squirrel-keys', 'squirrel-edge' }) do
     package.loaded['mylib/' .. name] = nil
@@ -67,6 +69,10 @@ local function loadConfig(major, front)
     inspect = tostring,
   }
   dofile('macos/hammerspoon/init.lua')
+  local events = { 'toEnIM', 'toZhIM', 'getIM', 'imeDebug', 'resizeWindow', 'openNewWindow' }
+  for _, name in ipairs(events) do
+    assert(t.urls[name] and t.urls[name:lower()] == t.urls[name], 'missing URL alias: ' .. name:lower())
+  end
   return t
 end
 
@@ -147,5 +153,11 @@ for _, major in ipairs({ 13, 15, 26 }) do
   assert(MyConf.imeEdge and t.focused and t.source == 'im.rime.inputmethod.Squirrel.Hans')
   assert(MyConf.ime.diagnostics().pending.target == 'en')
   assert(MyConf.ime.report():find('F18/F19 eventtap true', 1, true))
+  -- Neovim 退出插入模式时的 URL 可能以全小写送达。
+  t.urls.tozhim()
+  assert(MyConf.ime.diagnostics().pending.target == 'zh')
+  t.urls.toenim()
+  local request = MyConf.ime.diagnostics().pending
+  assert(request.origin == 'url' and request.target == 'en')
 end
 print('PASS macOS 13+ Rime startup, eventtap and edge, no legacy hotkeys')
