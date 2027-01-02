@@ -498,7 +498,14 @@ local function core_plugins()
     end,
   })
 
-  table.insert(plugins, { 'epheien/termdbg', cmd = 'Termdbg' })
+  table.insert(plugins, {
+    'epheien/termdbg',
+    cmd = 'Termdbg',
+    init = function()
+      -- python 默认使用 ipdb 调试器
+      vim.g.termdbg_debuggers = { python = 'python3 -m ipdb' }
+    end,
+  })
 
   return plugins
 end
